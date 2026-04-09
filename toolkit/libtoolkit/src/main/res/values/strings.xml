@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name_base" translatable="false">base</string>
+    <string name="account_type" translatable="false">com.onlyoffice.documents.account</string>
+    <string name="account_auth_type" translatable="false">com.onlyoffice.documents.auth_token</string>
     <string name="toolbar_menu_search_hint" translatable="false">Search...</string>
     <string name="app_url_help" translatable="false">https://helpcenter.onlyoffice.com/mobile-applications/documents/android/</string>
     <string name="app_support_email" translatable="false">support@onlyoffice.com</string>

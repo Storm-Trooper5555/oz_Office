@@ -6,7 +6,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import androidx.core.widget.addTextChangedListener
-import app.editors.manager.BuildConfig
 import app.editors.manager.R
 import app.editors.manager.databinding.FragmentLoginEnterpriseCreateSigninBinding
 import app.editors.manager.mvp.presenters.login.EnterpriseCreateLoginPresenter
@@ -14,7 +13,6 @@ import app.editors.manager.mvp.views.login.EnterpriseCreateSignInView
 import app.editors.manager.ui.activities.main.MainActivity
 import app.editors.manager.ui.fragments.base.BaseAppFragment
 import app.editors.manager.ui.views.edits.BaseWatcher
-import com.hcaptcha.sdk.HCaptcha
 import lib.toolkit.base.ui.dialogs.common.CommonDialog.Dialogs
 import moxy.presenter.InjectPresenter
 
@@ -49,7 +47,6 @@ class EnterpriseCreateSignInFragment : BaseAppFragment(), EnterpriseCreateSignIn
 
     private var fieldsWatcher: FieldsWatcher? = null
     private var viewBinding: FragmentLoginEnterpriseCreateSigninBinding? = null
-    private var hCaptcha: HCaptcha? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -73,36 +70,6 @@ class EnterpriseCreateSignInFragment : BaseAppFragment(), EnterpriseCreateSignIn
 
     override fun onDestroy() {
         super.onDestroy()
-        hCaptcha?.removeAllListeners()
-        hCaptcha?.destroy()
-        hCaptcha = null
-    }
-
-    private fun initHCaptcha() {
-        val portalName = arguments?.getString(TAG_PORTAL)
-        val siteKey = if (portalName?.endsWith(".info") == true) {
-            BuildConfig.CAPTCHA_PUBLIC_KEY_INFO
-        } else {
-            BuildConfig.CAPTCHA_PUBLIC_KEY_COM
-        }
-
-        hCaptcha = HCaptcha.getClient(requireActivity()).apply {
-            setup(siteKey)
-            addOnSuccessListener { result ->
-                if (result.tokenResult?.isNotEmpty() == true) {
-                    signInPortalPresenter.createPortal(
-                        password = viewBinding?.loginSigninPasswordEdit?.text.toString(),
-                        email = checkNotNull(arguments?.getString(TAG_EMAIL)),
-                        first = checkNotNull(arguments?.getString(TAG_FIRST)),
-                        last = checkNotNull(arguments?.getString(TAG_LAST)),
-                        recaptcha = checkNotNull(result.tokenResult)
-                    )
-                }
-            }
-            addOnFailureListener { error ->
-                onError(error.message)
-            }
-        }
     }
 
     private fun onSignInClick() {
@@ -117,21 +84,8 @@ class EnterpriseCreateSignInFragment : BaseAppFragment(), EnterpriseCreateSignIn
             viewBinding?.loginSigninRepeatLayout?.error = getString(R.string.login_create_signin_passwords_mismatch)
             return
         }
-        if (hCaptcha == null) {
-            initHCaptcha()
-        }
-        hCaptcha?.verifyWithHCaptcha()
-
-//        FirebaseUtils.isCaptchaEnable { isCaptchaEnabled ->
-//            if (isCaptchaEnabled) {
-//
-//            } else {
-//                //TODO WARNING
-//                onError("Warning: captcha is disabled")
-//
-////                signInWithoutCaptcha()
-//            }
-//        }
+        // FOSS stub: hCaptcha removed, sign in without captcha
+        signInWithoutCaptcha()
     }
 
     private fun signInWithoutCaptcha() {

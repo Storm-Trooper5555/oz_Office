@@ -39,7 +39,9 @@ if (shouldIncludeEditors() == true) {
     includeEditorModule("../../document-android-editors/editors_cells/libgcells", ":libgcells")
     includeEditorModule("../../document-android-editors/editors_docs/libgdocs", ":libgdocs")
     includeEditorModule("../../document-android-editors/editors_slides/libgslides", ":libgslides")
-    includeEditorModule("../libsnapshot", ":libsnapshot")
 }
+
+// Snapshot support is part of this repository, not an optional external editor.
+includeEditorModule("../libsnapshot", ":libsnapshot")
 
 project(":libtoolkit").projectDir = File(settingsDir, "../toolkit/libtoolkit")

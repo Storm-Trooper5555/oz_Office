@@ -10,12 +10,9 @@ import app.editors.manager.managers.providers.DropboxStorageHelper
 import app.editors.manager.managers.providers.GoogleDriveStorageHelper
 import app.editors.manager.managers.providers.OneDriveStorageHelper
 import app.editors.manager.managers.tools.FilterManager
-import app.editors.manager.managers.utils.FirebaseUtils
 import dagger.Module
 import dagger.Provides
-import kotlinx.coroutines.suspendCancellableCoroutine
 import javax.inject.Singleton
-import kotlin.coroutines.resume
 
 @Module
 object AppModule {
@@ -50,37 +47,10 @@ object AppModule {
         context: Context,
         cloudAccount: CloudAccount?
     ): FirebaseTool {
+        // FOSS stub: Firebase remote config removed, always allow coauthoring
         return object : FirebaseTool {
-
-            private var _isCoauthoring: Boolean? = null
-
-            override suspend fun isCoauthoring(): Boolean {
-                _isCoauthoring?.let { enabled -> return enabled }
-
-                return checkSdkVersion(cloudAccount?.portalSdkVersion)
-                    .also { _isCoauthoring = it }
-            }
-
-            override suspend fun checkCoauthoring(sdkVersion: String?): Boolean {
-                return checkSdkVersion(sdkVersion)
-            }
-
-            private suspend fun checkSdkVersion(webSdkVersion: String?): Boolean {
-                return suspendCancellableCoroutine { continuation ->
-                    if (webSdkVersion == null) {
-                        continuation.resume(false)
-                        return@suspendCancellableCoroutine
-                    }
-                    FirebaseUtils.checkSdkVersion(
-                        context = context,
-                        webSdk = webSdkVersion,
-                        onResult = { enabled ->
-                            _isCoauthoring = enabled
-                            continuation.resume(enabled)
-                        }
-                    )
-                }
-            }
+            override suspend fun isCoauthoring(): Boolean = true
+            override suspend fun checkCoauthoring(sdkVersion: String?): Boolean = true
         }
     }
 

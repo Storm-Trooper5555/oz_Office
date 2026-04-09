@@ -1,23 +1,21 @@
 package app.editors.manager.managers.utils
 
 import android.content.Context
-import com.google.android.gms.common.ConnectionResult
-import com.google.android.gms.common.GoogleApiAvailability
-import com.google.firebase.messaging.FirebaseMessaging
 
+/**
+ * FOSS stub: Google Play Services check and FCM token methods removed.
+ * isGooglePlayServicesAvailable always returns false (no proprietary Google dependencies).
+ */
 object GoogleUtils {
 
     fun isGooglePlayServicesAvailable(context: Context): Boolean {
-        val services = GoogleApiAvailability.getInstance()
-        return services.isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+        // FOSS stub: always return false — no Google Play Services dependency
+        return false
     }
 
     fun getDeviceToken(result: (resultListener: String) -> Unit, errorListener: (error: Throwable) -> Unit) {
-        FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
-            result(token)
-        }.addOnFailureListener { error ->
-            errorListener(error)
-        }
+        // FOSS stub: no FCM token available
+        errorListener(UnsupportedOperationException("Firebase Messaging removed in FOSS build"))
     }
 
 }

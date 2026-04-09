@@ -35,10 +35,7 @@ import app.editors.manager.di.component.DaggerOneDriveComponent
 import app.editors.manager.di.component.DropboxComponent
 import app.editors.manager.di.component.GoogleDriveComponent
 import app.editors.manager.di.component.OneDriveComponent
-import app.editors.manager.managers.utils.GoogleUtils
 import app.editors.manager.managers.utils.KeyStoreUtils
-import com.google.firebase.FirebaseApp
-import com.google.firebase.crashlytics.FirebaseCrashlytics
 import lib.toolkit.base.managers.utils.ActivitiesUtils
 import java.util.Locale
 
@@ -71,7 +68,6 @@ class App : Application(), MessengerServiceApp {
     var isAnalyticEnable = true
         set(value) {
             field = value
-            initCrashlytics()
         }
 
     private var _appComponent: AppComponent? = null
@@ -164,7 +160,7 @@ class App : Application(), MessengerServiceApp {
     fun refreshLoginComponent(portal: CloudPortal?) {
         _loginComponent = appComponent
             .loginComponent()
-            .create(portal, GoogleUtils.isGooglePlayServicesAvailable(this))
+            .create(portal, false)
     }
 
     fun refreshAppComponent(context: Context) {
@@ -210,7 +206,6 @@ class App : Application(), MessengerServiceApp {
             }
         }
         isAnalyticEnable = appComponent.preference.isAnalyticEnable
-        initCrashlytics()
         KeyStoreUtils.init()
     }
 
@@ -230,13 +225,6 @@ class App : Application(), MessengerServiceApp {
         refreshGoogleDriveInstance()
         refreshOneDriveInstance()
         RequestsCollector.setDeveloperMode(appComponent.preference.developMode)
-    }
-
-    private fun initCrashlytics() {
-        FirebaseApp.initializeApp(this)
-        if (BuildConfig.DEBUG || !isAnalyticEnable) {
-            FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(false)
-        }
     }
 
 }

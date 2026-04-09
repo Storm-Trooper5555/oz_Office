@@ -1,6 +1,3 @@
-import java.io.FileInputStream
-import java.util.Properties
-
 plugins {
     id("com.android.library")
     id("kotlinx-serialization")
@@ -30,21 +27,13 @@ android {
             }
         }
 
-        val keystoreProperties = Properties()
-
-        rootProject.file("Onlyoffice-keystore.properties").let { file ->
-            if (file.exists()) {
-                keystoreProperties.load(FileInputStream(file))
-            }
-        }
-
-        //Box
-        buildConfigField("String", "BOX_INFO_CLIENT_ID","\"" + keystoreProperties["BOX_INFO_CLIENT_ID"] + "\"" )
-        buildConfigField("String", "BOX_INFO_REDIRECT_URL","\"" + keystoreProperties["BOX_INFO_REDIRECT_URL"] + "\"" )
-        buildConfigField("String", "BOX_COM_CLIENT_ID","\"" + keystoreProperties["BOX_COM_CLIENT_ID"] + "\"" )
-        buildConfigField("String", "BOX_COM_REDIRECT_URL","\"" + keystoreProperties["BOX_COM_REDIRECT_URL"] + "\"" )
-        buildConfigField("String", "BOX_AUTH_URL","\"" + keystoreProperties["BOX_AUTH_URL"] + "\"" )
-        buildConfigField("String", "BOX_VALUE_RESPONSE_TYPE","\"" + keystoreProperties["BOX_VALUE_RESPONSE_TYPE"] + "\"" )
+        // Proprietary API keys removed for FOSS build
+        buildConfigField("String", "BOX_INFO_CLIENT_ID", "\"\"")
+        buildConfigField("String", "BOX_INFO_REDIRECT_URL", "\"\"")
+        buildConfigField("String", "BOX_COM_CLIENT_ID", "\"\"")
+        buildConfigField("String", "BOX_COM_REDIRECT_URL", "\"\"")
+        buildConfigField("String", "BOX_AUTH_URL", "\"\"")
+        buildConfigField("String", "BOX_VALUE_RESPONSE_TYPE", "\"\"")
     }
 
     buildTypes {
@@ -86,9 +75,6 @@ dependencies {
     implementation(libs.lifecycle.runtime)
     implementation(libs.androidDocumentFile)
 
-
-    // Firebase
-    implementation(libs.firebase.messaging)
 
     // Google
     implementation(libs.google.material)

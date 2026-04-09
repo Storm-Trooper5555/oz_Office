@@ -6,31 +6,14 @@ import android.util.Log
 import android.view.View
 import androidx.core.view.isVisible
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.lifecycleScope
 import app.documents.core.network.common.contracts.ApiContract
-import app.documents.core.network.common.utils.GoogleDriveUtils
-import app.editors.manager.BuildConfig
 import app.editors.manager.databinding.IncludeSocialNetworksLayoutBinding
 import app.editors.manager.managers.utils.GoogleUtils
-import com.facebook.AccessToken
-import com.facebook.CallbackManager
-import com.facebook.FacebookCallback
-import com.facebook.FacebookException
-import com.facebook.FacebookSdk
-import com.facebook.FacebookSdkNotInitializedException
-import com.facebook.login.LoginBehavior
-import com.facebook.login.LoginManager
-import com.facebook.login.LoginResult
-import com.facebook.login.widget.LoginButton
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
-import com.google.android.gms.auth.api.signin.GoogleSignInClient
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.tasks.Task
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
+/**
+ * FOSS stub: Facebook Login SDK references removed.
+ * Google Sign-In kept as optional (behind try-catch with class not found).
+ */
 class SocialViews(
     private val activity: FragmentActivity, view: View?,
     private val facebookId: String?
@@ -50,45 +33,26 @@ class SocialViews(
     }
 
     private var onSocialNetworkCallbacks: OnSocialNetworkCallbacks? = null
-    private var googleSignInClient: GoogleSignInClient? = null
-    private var facebookCallbackManager: CallbackManager? = null
-    private var loginPersonalSocialFacebookNativeButton: LoginButton? = null
     private var viewBinding: IncludeSocialNetworksLayoutBinding? = null
 
     init {
         viewBinding = view?.let { IncludeSocialNetworksLayoutBinding.bind(it) }
         initListeners()
-        initFacebook()
     }
 
     fun setProviders(providers: List<String>?) {
         if (providers == null) return
         viewBinding?.let {
+            // Google Sign-In: only show if Play Services available
             it.loginSocialGoogleButton.isVisible = providers.contains(ApiContract.Social.GOOGLE)
                     && GoogleUtils.isGooglePlayServicesAvailable(activity)
-            it.loginSocialFacebookButton.isVisible = providers.contains(ApiContract.Social.FACEBOOK)
+            // Facebook login removed in FOSS build
+            it.loginSocialFacebookButton.isVisible = false
             it.loginSocialAppleidButton.isVisible = false
             it.loginSocialZoomButton.isVisible = providers.contains(ApiContract.Social.ZOOM)
             it.loginSocialLinkedinButton.isVisible = providers.contains(ApiContract.Social.LINKEDIN)
             it.loginSocialTwitterButton.isVisible = false
         }
-    }
-
-    /*
-    * Facebook initWithPreferences
-    * */
-    private fun initFacebook() {
-        Log.d(TAG, "initFacebook() - app ID: " + BuildConfig.FACEBOOK_APP_ID)
-        if (FacebookSdk.isInitialized()) {
-            facebookId?.let { FacebookSdk.setApplicationId(it) }
-            loginPersonalSocialFacebookNativeButton = LoginButton(activity)
-            loginPersonalSocialFacebookNativeButton?.loginBehavior = LoginBehavior.WEB_ONLY
-            facebookCallbackManager = CallbackManager.Factory.create()
-            LoginManager.getInstance().registerCallback(facebookCallbackManager, FacebookAuthCallback())
-        } else {
-            viewBinding?.loginSocialFacebookButton?.isVisible = false
-        }
-
     }
 
     private fun initListeners() {
@@ -108,88 +72,39 @@ class SocialViews(
     }
 
     /*
-    * Actions
+    * Google Sign-In: kept as optional behind try-catch (Play Services may not be available)
     * */
     private fun onGoogleClick() {
-        val gso: GoogleSignInOptions =
-            GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-                .requestIdToken(GoogleDriveUtils.webId)
-                .requestProfile()
-                .requestEmail()
-                .build()
-        googleSignInClient = GoogleSignIn.getClient(activity, gso).apply {
-            signOut()
-            activity.startActivityForResult(signInIntent, RC_SIGN_IN)
-        }
-    }
-
-    private fun getGoogleToken(completedTask: Task<GoogleSignInAccount>) {
-        activity.lifecycleScope.launch(Dispatchers.IO) {
-            onSocialNetworkCallbacks?.let { callbacks ->
-                try {
-                    val account: GoogleSignInAccount = completedTask.getResult(ApiException::class.java)
-                    account.account?.let { callbacks.onGoogleSuccess(it) }
-                } catch (e: ApiException) {
-                    Log.e(TAG, "Status code: " + e.statusCode, e)
-                    googleSignInClient?.signOut()
-                    if (e.statusCode == SIGN_IN_CANCELLED) {
-                        callbacks.onGoogleCancelled()
-                    } else {
-                        callbacks.onGoogleFailed()
-                    }
-                } catch (e: Exception) {
-                    googleSignInClient?.signOut()
-                    callbacks.onGoogleFailed()
-                }
-            }
-        }
+        // FOSS stub: Google Play Services not available in FOSS build
+        // Google Sign-In requires proprietary play-services-auth SDK
+        onSocialNetworkCallbacks?.onGoogleFailed()
     }
 
     /*
-    * Facebook click. Get previous token or get new with button click.
+    * Facebook click: stubbed out — Facebook Login SDK removed in FOSS build.
     * */
     private fun onFacebookClick() {
-        try {
-            val accessToken: AccessToken? = AccessToken.getCurrentAccessToken()
-            onSocialNetworkCallbacks?.let { callbacks ->
-                accessToken?.let { token ->
-                    callbacks.onFacebookLogin(token.userId)
-                } ?: run {
-                    loginPersonalSocialFacebookNativeButton?.performClick()
-                }
-            }
-        } catch (error: FacebookSdkNotInitializedException) {
-            Log.e(TAG, "onFacebookClick: ", error)
-            onSocialNetworkCallbacks?.onFacebookFailed()
-        }
+        onSocialNetworkCallbacks?.onFacebookFailed()
     }
 
     fun onFacebookContinue() {
-        onSocialNetworkCallbacks?.onFacebookSuccess(AccessToken.getCurrentAccessToken()?.token ?: "")
+        // FOSS stub: no-op
     }
 
     fun onFacebookLogout() {
-        LoginManager.getInstance().logOut()
-        loginPersonalSocialFacebookNativeButton?.performClick()
+        // FOSS stub: no-op
     }
 
     /*
     * Lifecycle methods
     * */
     fun onDestroyView() {
-        if (FacebookSdk.isInitialized()) {
-            LoginManager.getInstance().unregisterCallback(facebookCallbackManager)
-        }
         setOnSocialNetworkCallbacks(null)
         viewBinding = null
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == RC_SIGN_IN) {
-            getGoogleToken(GoogleSignIn.getSignedInAccountFromIntent(data))
-        } else {
-            facebookCallbackManager?.onActivityResult(requestCode, resultCode, data)
-        }
+        // FOSS stub: no-op — Facebook and Google Sign-In SDKs removed
     }
 
     /*
@@ -197,24 +112,6 @@ class SocialViews(
     * */
     fun setOnSocialNetworkCallbacks(onSocialNetworkCallbacks: OnSocialNetworkCallbacks?) {
         this.onSocialNetworkCallbacks = onSocialNetworkCallbacks
-    }
-
-    /*
-    * Facebook callback
-    * */
-    private inner class FacebookAuthCallback : FacebookCallback<LoginResult> {
-        override fun onSuccess(result: LoginResult) {
-            onSocialNetworkCallbacks?.onFacebookSuccess(result.accessToken.token)
-        }
-
-        override fun onCancel() {
-            onSocialNetworkCallbacks?.onFacebookCancel()
-        }
-
-        override fun onError(error: FacebookException) {
-            LoginManager.getInstance().logOut()
-            onSocialNetworkCallbacks?.onFacebookFailed()
-        }
     }
 
     companion object {

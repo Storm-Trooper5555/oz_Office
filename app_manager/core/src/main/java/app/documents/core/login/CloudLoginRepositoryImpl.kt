@@ -18,7 +18,6 @@ import app.documents.core.network.common.contracts.ApiContract
 import app.documents.core.network.login.CloudLoginDataSource
 import app.documents.core.network.login.PasswordHashGenerator
 import app.documents.core.utils.displayNameFromHtml
-import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -27,7 +26,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.tasks.await
 import retrofit2.HttpException
 import java.io.IOException
 import java.net.ConnectException
@@ -345,8 +343,7 @@ internal class CloudLoginRepositoryImpl(
     }
 
     private suspend fun getDeviceToken(): String {
-        return FirebaseMessaging.getInstance()
-            .token
-            .await()
+        // FOSS stub: no Firebase Messaging token available
+        return ""
     }
 }
