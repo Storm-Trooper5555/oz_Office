@@ -1,86 +1,87 @@
-[![Platforms](https://img.shields.io/badge/platforms-android-lightgrey.svg)](https://www.onlyoffice.com/office-for-android?utm_source=github&utm_medium=cpc&utm_campaign=GitHubAppAndroid)
-[![Google Play: ONLYOFFICE Documents](https://img.shields.io/badge/version-9.2.0-blue.svg?style=flat)](https://play.google.com/store/apps/details?id=com.onlyoffice.documents)
+# euro_Office Documents for Android — FOSS-Compliant Fork
+
+![euro_Office](https://codeberg.org/euro_Office/artwork/raw/branch/main/assets/banner.png)
 [![License](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+[![FOSS Compliant](https://img.shields.io/badge/FOSS-Compliant-success.svg)](https://codeberg.org/euro_Office/documents-app-android)
 
-# ONLYOFFICE Documents for Android 📱
+> **Disclaimer:** euro_Office is an independent open-source fork hosted on Codeberg and is not affiliated with, endorsed by, or controlled by any of the upstream projects or integration providers referenced in this repository (including ONLYOFFICE, Ascensio System SIA, and others). euro_Office is entirely separate from "Euro-Office" (a GitHub organization associated with Nextcloud and IONOS). euro_Office maintains its own development roadmap, release cycle, and support channels.
 
-[ONLYOFFICE Documents](https://www.onlyoffice.com/office-for-android?utm_source=github&utm_medium=cpc&utm_campaign=GitHubAppAndroid) is a free office application that turns your Android device into a mobile productivity powerhouse. 
+## About
 
-Crafting important presentations on the go? Reviewing spreadsheets between meetings for that last minute change? 
+This is a FOSS-compliant fork of the ONLYOFFICE Documents Android app. All proprietary SDKs and dependencies have been removed to enable a fully buildable-from-source application.
 
-ONLYOFFICE app has you covered.
+### What changed from upstream
 
-### Core capabilities include:
-- **Document editor:** Full-featured text editing with formatting options
-- **Spreadsheet editor:** Advanced calculations with 450+ formulas 
-- **Presentation editor:** Create stunning slideshows with rich media
-- **PDF viewer:** View and annotate PDFs seamlessly
-- **Form filler:** Complete online forms with ease
-- **Media player:** Handle photos and videos alongside your documents
+The following proprietary components have been removed:
+- **Firebase** (Core, Crashlytics, Messaging, Config) — replaced with no-op stubs
+- **Google Play Services Auth** — removed Google Sign-In
+- **Google Play In-App Review / App Update** — removed Play Store-specific features
+- **Facebook Login SDK** — removed Facebook authentication
+- **hCaptcha SDK** — removed captcha verification
+- **Encrypted secrets** (`.gpg` files) — signing keys, API keys, Firebase config, license file
+- **ONLYOFFICE license file** — proprietary license validation removed
 
-## Key features ⭐
+### What remains
 
-### Feature-packed editor suite
+All FOSS dependencies are intact: AndroidX, Kotlin, Dagger, Room, Retrofit, Moxy, Koin, Glide, Jackson, RxJava, and more. The app retains its core document editing, spreadsheet, and presentation capabilities.
 
-Access professional-grade editing tools that rival desktop applications. Create complex spreadsheets with 450+ formulas, design presentations with animations and transitions, format documents with advanced typography, and collaborate in real-time with team members across the globe.
+## Features
 
-### PDF handling
+- **Document editor:** Full-featured text editing with formatting
+- **Spreadsheet editor:** Advanced calculations with formula support
+- **Presentation editor:** Create slideshows with rich media
+- **PDF viewer:** View and annotate PDFs
+- **Form filler:** Complete online forms
+- **Media player:** Handle photos and videos alongside documents
 
-Easily view both standard and protected PDF files. Unlock the power of text recognition for scanned documents. View and fill out online forms. Easily navigate from field to field. Save the result as a PDF or DOCX file.
+## Building from Source
 
-### AI-powered productivity
+### Prerequisites
 
-Boost productivity in documents and spreadsheets with built-in AI. Seamlessly connect models like OpenAI, Anthropic, Google, or Ollama for smarter workflows.
+- Android Studio (latest stable recommended)
+- Android SDK (API level 34+)
+- Kotlin 2.0.0+
+- Gradle 8.13+
 
-### Familiar interface
+### Steps
 
-The familiar toolbar and layout ensure zero learning curve for users transitioning from traditional office suites. Your muscle memory remains intact while gaining enhanced functionality.
+1. Clone the repository:
+   ```bash
+   git clone https://codeberg.org/euro_Office/documents-app-android.git
+   cd documents-app-android
+   ```
 
-![ONLYOFFICE Android Interface](https://static-www.onlyoffice.com/v9.5.0/images/solutions/mobile/android/sprite/spreadsheets.png) 
+2. Open `app_manager/` in Android Studio.
 
-### Open source transparency
+3. Sync Gradle and build:
+   ```bash
+   ./gradlew assembleDebug
+   ```
 
-Built on open source principles under the [GNU AGPL v3 license](https://www.gnu.org/licenses/agpl-3.0.en.html), ONLYOFFICE ensures complete transparency and community-driven development. Access the [full source code](https://github.com/ONLYOFFICE) to verify security, contribute improvements, or customize the solution for your specific needs.
+### Notes
 
-## You get complete control on where your documents live 🌐
+- The `app_manager_from_libs/` directory requires pre-built AAR files that are **not** included in this repository. Use the `app_manager/` build path instead.
+- External editor modules (core, core-ext, document-android-editors) must be available alongside this repo or built separately. See `app_manager/settings.gradle.kts` for the expected paths.
+- Cloud storage authentication (Dropbox, Google Drive, etc.) requires self-provided API keys configured as environment variables or BuildConfig fields.
 
-### On your device
-Access and edit documents stored locally on your Android device. Perfect for offline work when connectivity is limited or when you prefer keeping sensitive files private.
+## Cloud Integration
 
-### ONLYOFFICE cloud integration  
-Connect to your ONLYOFFICE cloud account for real-time collaboration with team members. Share documents, track changes, and work together seamlessly regardless of location.
+The app supports connecting to cloud storage services. For proprietary services (Dropbox, Google Drive, Box, OneDrive), you will need to provide your own API credentials.
 
-### Multiple cloud service support
-Link your favorite cloud storage services including Dropbox, Google Drive, Box, and others. Edit documents directly from these platforms without the hassle of constant downloading and uploading.
-
-### Custom cloud solutions
-Connect to Nextcloud, ownCloud, or any WebDAV-compatible cloud service. Manage, view, and edit documents directly from the app, maintaining your preferred workflow and security standards.
-
-## Get started today
-
-Ready to boost your mobile productivity? Download the ONLYOFFICE Documents app from the [Google Play Store](https://play.google.com/store/apps/details?id=com.onlyoffice.documents) and start creating professional documents wherever you are.
-
-Further options include: [Huawei App Gallery](https://appgallery.huawei.com/#/app/C102942717), [Galaxy Store](https://galaxystore.samsung.com/detail/com.onlyoffice.documents).
-
-## Need help or have an idea? 💡
-
-* **Technical issues & bugs:** If you encounter a problem, please [submit an issue](https://github.com/ONLYOFFICE/documents-app-android/issues).  
-* **Questions & discussions:** Join our [Community Forum](https://community.onlyoffice.com/) to ask questions and connect with other users.  
-* **Feature suggestions:** Share your ideas on our [feedback platform](https://feedback.onlyoffice.com/forums/966080-your-voice-matters).
-* **Help Center (Tutorials):** Learn [how to work with the app](https://helpcenter.onlyoffice.com/mobile/android/documents?utm_source=github&utm_medium=cpc&utm_campaign=GitHubAppAndroid).
-* **Need help for developers?** Check our [API documentation](https://api.onlyoffice.com/?utm_source=github&utm_medium=cpc&utm_campaign=GitHubAppAndroid).
-
-## Certificate Fingerprints
-
-- **SHA1**: 2B:DC:0D:29:7A:FA:CA:18:96:F6:58:5D:25:30:7E:6E:C0:3F:BC:FF
-- **SHA256**: E1:A8:B9:3D:A6:BD:E8:52:A2:F6:F5:A5:E6:7C:04:10:C8:4F:E1:D2:A2:F2:0B:42:D3:BB:5C:36:39:DF:9D:C2
-
-To verify these fingerprints, use the following command:
-
-```bash
-apksigner verify --print-certs <path_to_apk>
-```
+For self-hosted solutions, the app supports:
+- Nextcloud / ownCloud (via WebDAV)
+- Any WebDAV-compatible cloud service
 
 ## License
 
-ONLYOFFICE Documents for Android is released under the AGPLv3 license. See the LICENSE [file](https://github.com/ONLYOFFICE/documents-app-android/blob/master/LICENSE.txt) for complete licensing information and terms of use.
+euro_Office Documents for Android is released under the [GNU AGPLv3 license](https://www.gnu.org/licenses/agpl-3.0.en.html). See the [LICENSE.txt](LICENSE.txt) file for complete licensing information.
+
+## Related Projects
+
+- [euro_Office/core](https://codeberg.org/euro_Office/core) — C++ rendering and conversion engine
+- [euro_Office/web-apps](https://codeberg.org/euro_Office/web-apps) — Web editor interface
+- [euro_Office/DocumentServer](https://codeberg.org/euro_Office/DocumentServer) — Document server deployment
+- [euro_Office/eurooffice-opencloud](https://codeberg.org/euro_Office/eurooffice-opencloud) — OCIS deployment companion
+- [euro_Office/eurooffice-nextcloud](https://codeberg.org/euro_Office/eurooffice-nextcloud) — Nextcloud integration
+
+© 2024 euro_Office. Released under AGPL-3.0.

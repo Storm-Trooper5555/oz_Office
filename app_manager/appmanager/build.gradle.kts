@@ -1,16 +1,13 @@
 @file:Suppress("UnstableApiUsage")
 
 import com.android.build.gradle.internal.api.BaseVariantOutputImpl
-import java.io.FileInputStream
 import java.io.FileWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("com.google.firebase.crashlytics")
     id("kotlinx-serialization")
     kotlin("android")
     kotlin("kapt")
@@ -26,47 +23,12 @@ val isBuildingBundle = gradle.startParameter.taskNames.any { it.lowercase().cont
 val appId = "com.onlyoffice.documents"
 val appName = "onlyoffice-manager"
 
-/*
-* Create a variable called keystorePropertiesFile, and initialize it to your
-* keystore.properties file, in the rootProject folder.
-* Example of file content:
-*   storePassword=password
-*   keyPassword=password
-*   keyAlias=AliasInKeyStore
-*   storeFile=C:/example/MyAndroidKeys.jks
-*/
-
-fun getKeystore(filePath: String): Properties {
-    // Initialize a new Properties() object called keystoreProperties.
-    val keystoreProperties = Properties()
-
-    // You can place here passwords and path to keystore instead of file properties
-    keystoreProperties["keyAlias"] = "<YOUR_ALIAS>"
-    keystoreProperties["keyPassword"] = "<YOUR_PASSWORD>"
-    keystoreProperties["storeFile"] = "<PATH_TO_KEYSTORE_FILE>"
-    keystoreProperties["storePassword"] = "<KEYSTORE_PASSWORD>"
-
-    // Get file with properties
-    val keystorePropertiesFile = rootProject.file(filePath)
-    // File check to exist for success script building
-    if (keystorePropertiesFile.exists()) {
-        // Load your keystore.properties file into the keystoreProperties object.
-        keystoreProperties.load(FileInputStream(keystorePropertiesFile))
-    } else {
-        val writer = FileWriter(keystorePropertiesFile, false)
-        keystoreProperties.store(writer, "Google keystore file")
-    }
-
-    return keystoreProperties
-}
-
 android {
 
     namespace = "app.editors.manager"
     compileSdk = libs.versions.compileSdk.get().toInt()
 
     defaultConfig {
-        manifestPlaceholders += mapOf()
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 707
@@ -78,38 +40,18 @@ android {
             useSupportLibrary = true
         }
 
-        val keystoreProperties = getKeystore("Onlyoffice-keystore.properties")
-
-        manifestPlaceholders["facebookId"] = keystoreProperties["FACEBOOK_APP_ID"] as String? ?: ""
-        manifestPlaceholders["dropboxKey"] = keystoreProperties["DROP_BOX_COM_CLIENT_ID"] as? String ?: ""
-
         buildConfigField("boolean", "IS_BETA", "false")
         buildConfigField("String", "RELEASE_ID", "\"" + appId + "\"")
         buildConfigField("String", "APP_NAME", "\"" + appName + "\"")
-        buildConfigField("String", "COMMUNITY_ID", "\"" + keystoreProperties["COMMUNITY_ID"] + "\"")
 
-        //Twitter
-        buildConfigField(
-            "String",
-            "TWITTER_CONSUMER_SECRET",
-            "\"" + keystoreProperties["TWITTER_CONSUMER_SECRET"] + "\""
-        )
-        buildConfigField("String", "TWITTER_CONSUMER_KEY", "\"" + keystoreProperties["TWITTER_CONSUMER_KEY"] + "\"")
-
-        //Captcha
-        buildConfigField(
-            "String",
-            "CAPTCHA_PUBLIC_KEY_INFO",
-            "\"" + keystoreProperties["CAPTCHA_PUBLIC_KEY_INFO"] + "\""
-        )
-        buildConfigField("String", "CAPTCHA_PUBLIC_KEY_COM", "\"" + keystoreProperties["CAPTCHA_PUBLIC_KEY_COM"] + "\"")
-
-        //Facebook
-        buildConfigField("String", "FACEBOOK_APP_ID_INFO", "\"" + keystoreProperties["FACEBOOK_APP_ID_INFO"] + "\"")
-        buildConfigField("String", "FACEBOOK_APP_ID", "\"" + keystoreProperties["FACEBOOK_APP_ID"] + "\"")
-
-        //Tasks
-        manifestPlaceholders["tasks"] = keystoreProperties["CUSTOM_TASKS"] as String? ?: ""
+        // Proprietary API keys removed for FOSS build
+        buildConfigField("String", "COMMUNITY_ID", "\"\"")
+        buildConfigField("String", "TWITTER_CONSUMER_SECRET", "\"\"")
+        buildConfigField("String", "TWITTER_CONSUMER_KEY", "\"\"")
+        buildConfigField("String", "CAPTCHA_PUBLIC_KEY_INFO", "\"\"")
+        buildConfigField("String", "CAPTCHA_PUBLIC_KEY_COM", "\"\"")
+        buildConfigField("String", "FACEBOOK_APP_ID_INFO", "\"\"")
+        buildConfigField("String", "FACEBOOK_APP_ID", "\"\"")
 
         buildConfigField("String", "PUSH_SCHEME", "\"" + "oodocuments" + "\"")
     }
@@ -123,23 +65,14 @@ android {
         }
     }
 
-    signingConfigs {
-        create("onlyoffice") {
-            val keystoreProperties = getKeystore("Onlyoffice-keystore.properties")
-            keyAlias = keystoreProperties["keyAlias"] as String
-            keyPassword = keystoreProperties["keyPassword"] as String
-            storeFile = file(keystoreProperties["storeFile"] ?: "")
-            storePassword = keystoreProperties["storePassword"] as String
-        }
-    }
     buildTypes {
 
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
-
-            signingConfig = signingConfigs.getByName("onlyoffice")
+            // FOSS build: use debug signing config (provide your own keystore for release)
+            signingConfig = signingConfigs.getByName("debug")
             ndk {
                 abiFilters.addAll(arrayOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
             }
@@ -147,7 +80,6 @@ android {
 
         debug {
             isMinifyEnabled = false
-            extra["enableCrashlytics"] = false
             ndk {
                 if (System.getProperty("os.arch") == "aarch64") {
                     abiFilters.add("arm64-v8a")
@@ -269,18 +201,9 @@ dependencies {
         println("ℹ️ Build mode without editors")
     }
 
-    // Firebase
-    implementation(libs.firebase.crashlytics)
-    implementation(libs.firebase.core)
-    implementation(libs.firebase.messaging)
-    implementation(libs.firebase.config)
-
-    // Google libs
-    implementation(libs.google.playReview)
-    implementation(libs.google.playServiceAuth)
+    // Google libs (FOSS-compatible only)
     implementation(libs.google.material)
     implementation(libs.google.gson)
-    implementation(libs.google.update)
 
     // Androidx
     implementation(libs.appcompat)
@@ -328,14 +251,12 @@ dependencies {
 
     // Other
     implementation(libs.phoneNumber)
-    implementation(libs.facebookLogin)
     implementation(libs.pageIndicator)
     implementation(libs.glide)
     implementation(libs.glideCompose)
     implementation(libs.photoView)
     implementation(libs.androidWorkManager)
     implementation(libs.androidCustomTabs)
-    implementation(libs.hCaptcha)
 
     //TODO add to base module
     implementation(libs.lifecycle.viewmodel)
@@ -356,8 +277,6 @@ dependencies {
     implementation(libs.jackson.annotations)
     implementation(libs.jackson.databind)
 }
-
-apply(plugin = "com.google.gms.google-services")
 
 //tasks.register("copySamples") {
 //    println("Copy samples")

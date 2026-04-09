@@ -6,15 +6,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import androidx.core.view.isVisible
-import app.editors.manager.BuildConfig
 import app.editors.manager.R
 import app.editors.manager.databinding.FragmentLoginPasswordRecoveryBinding
 import app.editors.manager.mvp.presenters.login.PasswordRecoveryPresenter
 import app.editors.manager.mvp.views.login.PasswordRecoveryView
 import app.editors.manager.ui.fragments.base.BaseAppFragment
 import app.editors.manager.ui.views.edits.BaseWatcher
-import com.hcaptcha.sdk.HCaptcha
-import com.hcaptcha.sdk.HCaptchaConfig
 import lib.toolkit.base.managers.utils.StringUtils.isEmailValid
 import lib.toolkit.base.managers.utils.putArgs
 import moxy.presenter.InjectPresenter
@@ -94,32 +91,8 @@ class PasswordRecoveryFragment : BaseAppFragment(), PasswordRecoveryView {
     }
 
     private fun verifyWithHCaptcha(email: String) {
-        val hCaptcha = HCaptcha.getClient(requireActivity())
-
-        hCaptcha
-            .addOnSuccessListener { result ->
-                if (!result.tokenResult.isNullOrEmpty()) {
-                    presenter.recoverPassword(email, result.tokenResult)
-                } else {
-                    onError(getString(R.string.errors_unknown_error))
-                }
-            }
-            .addOnFailureListener { error ->
-                onError(error.message)
-            }
-
-        val siteKey = if (arguments?.getString(KEY_PORTAL)?.endsWith(".info") == true) {
-            BuildConfig.CAPTCHA_PUBLIC_KEY_INFO
-        } else {
-            BuildConfig.CAPTCHA_PUBLIC_KEY_COM
-        }
-
-        val config = HCaptchaConfig.builder()
-            .siteKey(siteKey)
-            .loading(true)
-            .build()
-
-        hCaptcha.setup(config).verifyWithHCaptcha()
+        // FOSS stub: hCaptcha removed, recover password without captcha
+        presenter.recoverPassword(email, "")
     }
 
     override fun onPasswordRecoverySuccess(email: String) {

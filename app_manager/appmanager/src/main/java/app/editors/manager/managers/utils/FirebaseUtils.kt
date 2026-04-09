@@ -4,16 +4,14 @@ import android.content.Context
 import android.os.Bundle
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import app.editors.manager.BuildConfig
 import app.editors.manager.R
 import app.editors.manager.app.App.Companion.getApp
-import com.google.firebase.analytics.FirebaseAnalytics
-import com.google.firebase.crashlytics.FirebaseCrashlytics
-import com.google.firebase.remoteconfig.FirebaseRemoteConfig
-import com.google.firebase.remoteconfig.FirebaseRemoteConfigSettings
-import lib.toolkit.base.managers.utils.FileUtils
 import retrofit2.HttpException
 
+/**
+ * FOSS stub: All Firebase (analytics, crashlytics, remote config) methods are no-ops.
+ * Remote config methods return default/false values.
+ */
 object FirebaseUtils {
 
     private const val KEY_RATING = "android_documents_rating"
@@ -23,103 +21,42 @@ object FirebaseUtils {
     private const val KEY_ALLOW_COAUTHORING = "allow_coauthoring"
     private const val KEY_SDK_FULLY = "check_sdk_fully"
     private const val KEY_GOOGLE_DRIVE = "allow_google_drive"
-    private const val TIME_FETCH: Long = 3600
-
-    private var firebaseAnalytics: FirebaseAnalytics? = null
 
     @JvmStatic
     fun addCrash(message: String) {
-        if (getApp().isAnalyticEnable) {
-            FirebaseCrashlytics.getInstance().log(message)
-        }
+        // FOSS stub: no-op (previously logged to Firebase Crashlytics)
     }
 
     @JvmStatic
     fun addCrash(throwable: Throwable) {
-        if (getApp().isAnalyticEnable) {
-            FirebaseCrashlytics.getInstance().recordException(throwable)
-        }
+        // FOSS stub: no-op
     }
 
     @JvmStatic
     fun addCrash(httpException: HttpException) {
-        if (getApp().isAnalyticEnable) {
-            val message = httpException.response()?.errorBody()?.string()
-            if (message != null) addCrash(message = message) else addCrash(throwable = httpException)
-        }
+        // FOSS stub: no-op
     }
-
-    private fun getRemoteConfig(): FirebaseRemoteConfig? {
-        return FirebaseRemoteConfig.getInstance().apply {
-            setConfigSettingsAsync(
-                FirebaseRemoteConfigSettings.Builder()
-                    .setFetchTimeoutInSeconds(3600L)
-                    .build()
-            )
-            setDefaultsAsync(R.xml.remote_config_defaults)
-        }
-    }
-
 
     fun checkRatingConfig(onRatingApp: OnRatingApp?) {
-        if (getApp().isAnalyticEnable) {
-            getRemoteConfig()?.let { config ->
-                config.fetch(if (BuildConfig.DEBUG) 0 else TIME_FETCH).addOnCompleteListener { task ->
-                    if (task.isSuccessful) {
-                        config.activate()
-                        val isRatingApp = config.getBoolean(KEY_RATING)
-                        onRatingApp?.onRatingApp(isRatingApp)
-                    }
-                }
-            }
-
-        }
+        // FOSS stub: rating check disabled
+        onRatingApp?.onRatingApp(false)
     }
 
     fun isGoogleDriveEnable(block: (isEnable: Boolean) -> Unit) {
-        if (getApp().isAnalyticEnable) {
-            getRemoteConfig()?.let { config ->
-                config.fetch(if (BuildConfig.DEBUG) 0 else TIME_FETCH).addOnCompleteListener { task ->
-                    if (task.isSuccessful) {
-                        config.activate()
-                        block(config.getBoolean(KEY_GOOGLE_DRIVE))
-                    }
-                }
-            }
-        }
+        // FOSS stub: Google Drive feature flag disabled
+        block(false)
     }
 
     @JvmStatic
     fun isCaptchaEnable(block: (isEnable: Boolean) -> Unit) {
-        if (getApp().isAnalyticEnable) {
-            getRemoteConfig()?.let { config ->
-                config.fetch(if (BuildConfig.DEBUG) 0 else TIME_FETCH).addOnCompleteListener { task ->
-                    if (task.isSuccessful) {
-                        config.activate()
-                        block(config.getBoolean(KEY_CAPTCHA))
-                    } else {
-                        block(false)
-                    }
-                }
-            } ?: run {
-                block(false)
-            }
-        } else {
-            block(false)
-        }
+        // FOSS stub: captcha disabled (hCaptcha removed)
+        block(false)
     }
 
     fun getServiceUrls(): LiveData<Array<String>?> {
+        // FOSS stub: return local service URLs instead of remote config
         val liveData = MutableLiveData<Array<String>>(null)
-        getRemoteConfig()?.let { config ->
-            config.fetch(if (BuildConfig.DEBUG) 0 else TIME_FETCH).addOnCompleteListener { task ->
-                if (task.isSuccessful) {
-                    config.activate()
-                    liveData.value =
-                        arrayOf(config.getString(KEY_TERMS_OF_SERVICE), config.getString(KEY_PRIVACY_POLICY))
-                }
-            }
-        }
+        liveData.value = arrayOf("", "")
         return liveData
     }
 
@@ -140,8 +77,7 @@ object FirebaseUtils {
                 return@getSdk
             }
 
-            val localSdk = FileUtils.readSdkVersion(context).replace(".", "")
-            //TODO: for without editors
+            val localSdk = lib.toolkit.base.managers.utils.FileUtils.readSdkVersion(context).replace(".", "")
             if (localSdk.isEmpty()) {
                 onResult(false)
                 return@getSdk
@@ -167,23 +103,9 @@ object FirebaseUtils {
     /**
      * @param block First allow_coauthoring, second check_sdk_fully
      */
-    fun getSdk(block: (allowCoauthoring: Boolean, checkSdkFully: Boolean) -> Unit)  {
-        getRemoteConfig()?.let { config ->
-            config.fetch(if (BuildConfig.DEBUG) 0 else TIME_FETCH)
-                .addOnCompleteListener { task ->
-                    if (task.isSuccessful) {
-                        config.activate()
-                        block(
-                            config.getBoolean(KEY_ALLOW_COAUTHORING),
-                            config.getBoolean(KEY_SDK_FULLY)
-                        )
-                    } else {
-                        block(true, false)
-                    }
-                }
-        } ?: {
-            block(true, false)
-        }
+    fun getSdk(block: (allowCoauthoring: Boolean, checkSdkFully: Boolean) -> Unit) {
+        // FOSS stub: default to allowing coauthoring with full SDK check
+        block(true, false)
     }
 
     fun getLocalServicesUrl(context: Context): Array<String> {
@@ -191,73 +113,41 @@ object FirebaseUtils {
     }
 
     private fun addAnalytics(event: String, bundle: Bundle) {
-        if (getApp().isAnalyticEnable) {
-            if (firebaseAnalytics == null) {
-                firebaseAnalytics = FirebaseAnalytics.getInstance(getApp())
-            }
-            firebaseAnalytics!!.logEvent(event, bundle)
-        } else {
-            firebaseAnalytics = null
-        }
+        // FOSS stub: no-op (previously logged to Firebase Analytics)
     }
 
     @JvmStatic
     fun addAnalyticsCreatePortal(portal: String, login: String) {
-        val bundle = Bundle()
-        bundle.putString(AnalyticsKeys.PORTAL, portal)
-        bundle.putString(AnalyticsKeys.LOGIN, login)
-        addAnalytics(AnalyticsEvents.CREATE_PORTAL, bundle)
+        // FOSS stub: no-op
     }
 
     @JvmStatic
     fun addAnalyticsCheckPortal(portal: String, result: String, error: String?) {
-        val bundle = Bundle()
-        bundle.putString(AnalyticsKeys.PORTAL, portal)
-        bundle.putString(AnalyticsEvents.OPERATION_RESULT, result)
-        bundle.putString(AnalyticsEvents.OPERATION_DETAILS, error ?: AnalyticsKeys.NONE)
-        addAnalytics(AnalyticsEvents.CHECK_PORTAL, bundle)
+        // FOSS stub: no-op
     }
 
     fun addAnalyticsLogin(portal: String, provider: String?) {
-        val bundle = Bundle()
-        bundle.putString(AnalyticsKeys.PORTAL, portal)
-        bundle.putString(AnalyticsKeys.PROVIDER, provider ?: AnalyticsKeys.NONE)
-        addAnalytics(AnalyticsEvents.LOGIN_PORTAL, bundle)
+        // FOSS stub: no-op
     }
 
     @JvmStatic
     fun addAnalyticsSwitchAccount(portal: String?) {
-        val bundle = Bundle()
-        bundle.putString(AnalyticsKeys.PORTAL, portal)
-        addAnalytics(AnalyticsEvents.SWITCH_ACCOUNT, bundle)
+        // FOSS stub: no-op
     }
 
     @JvmStatic
     fun addAnalyticsCreateEntity(portal: String, isFile: Boolean, extension: String?) {
-        val bundle = Bundle()
-        bundle.putString(AnalyticsKeys.PORTAL, portal)
-        bundle.putString(AnalyticsKeys.ON_DEVICE, "false")
-        bundle.putString(AnalyticsKeys.TYPE, if (isFile) AnalyticsKeys.TYPE_FILE else AnalyticsKeys.TYPE_FOLDER)
-        bundle.putString(AnalyticsKeys.FILE_EXT, extension ?: AnalyticsKeys.NONE)
-        addAnalytics(AnalyticsEvents.CREATE_ENTITY, bundle)
+        // FOSS stub: no-op
     }
 
     @JvmStatic
     fun addAnalyticsOpenEntity(portal: String, extension: String) {
-        val bundle = Bundle()
-        bundle.putString(AnalyticsKeys.PORTAL, portal)
-        bundle.putString(AnalyticsKeys.ON_DEVICE, "false")
-        bundle.putString(AnalyticsKeys.FILE_EXT, extension)
-        addAnalytics(AnalyticsEvents.OPEN_EDITOR, bundle)
+        // FOSS stub: no-op
     }
 
     @JvmStatic
     fun addAnalyticsOpenExternal(portal: String, extension: String) {
-        val bundle = Bundle()
-        bundle.putString(AnalyticsKeys.PORTAL, portal)
-        bundle.putString(AnalyticsKeys.ON_DEVICE, "false")
-        bundle.putString(AnalyticsKeys.FILE_EXT, extension)
-        addAnalytics(AnalyticsEvents.OPEN_EXTERNAL, bundle)
+        // FOSS stub: no-op
     }
 
     object AnalyticsEvents {
