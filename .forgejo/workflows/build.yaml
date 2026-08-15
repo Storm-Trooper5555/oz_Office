@@ -16,7 +16,7 @@ jobs:
           ./gradlew --no-daemon --stacktrace :appmanager:assembleDebug -PwithEditors=false
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v3
         with:
           name: offistrmobile-debug-apk
           path: app_manager/appmanager/build/outputs/apk/**/*.apk
