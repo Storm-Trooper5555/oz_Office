@@ -1,7 +1,23 @@
-on: [push]
+on:
+  push:
+
 jobs:
-    test:
-        runs-on: android
-        steps:
-            - run: echo "All Good!"
-            - run: echo "Did it work?"
+  build-apk:
+    runs-on: android
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build debug APK
+        working-directory: app_manager
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace :appmanager:assembleDebug -PwithEditors=false
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: offistrmobile-debug-apk
+          path: app_manager/appmanager/build/outputs/apk/**/*.apk
+          if-no-files-found: error
