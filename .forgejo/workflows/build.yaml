@@ -4,3 +4,4 @@ jobs:
         runs-on: android
         steps:
             - run: echo "All Good!"
+            - run: echo "Did it work?"
