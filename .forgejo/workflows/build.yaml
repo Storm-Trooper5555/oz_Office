@@ -1,0 +1,6 @@
+on: [push]
+jobs:
+    test:
+        runs-on: android
+        steps:
+            - run: echo "All Good!"
