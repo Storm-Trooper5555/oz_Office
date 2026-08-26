@@ -13,7 +13,7 @@ jobs:
         working-directory: app_manager
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon --stacktrace :appmanager:assembleDebug -PwithEditors=false
+          ./gradlew --no-daemon --build-cache --stacktrace :appmanager:assembleDebug -PwithEditors=false
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v3

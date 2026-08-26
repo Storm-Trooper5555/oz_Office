@@ -1,0 +1,27 @@
+# Rebuild the pre-baked OffistrMobile CI image.
+#
+# Runs weekly (Sunday 03:00) and on manual dispatch. Builds and tags
+# `offistrmobile-ci:latest` into the persistent Docker-in-Docker store used
+# by the Forgejo runner, so subsequent app builds start from a warm
+# SDK/NDK/Gradle-cache image instead of re-downloading everything.
+on:
+  schedule:
+    - cron: "0 3 * * 0"
+  workflow_dispatch: {}
+
+jobs:
+  build-image:
+    runs-on: android
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build and tag CI image into DIND
+        run: |
+          docker build -f ci/Dockerfile -t offistrmobile-ci:latest .
+
+      - name: Verify image
+        run: |
+          docker image inspect offistrmobile-ci:latest >/dev/null
+          echo "offistrmobile-ci:latest is ready in the persistent DIND store"
