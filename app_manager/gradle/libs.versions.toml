@@ -23,6 +23,8 @@ fragmentKtx = "1.8.9"
 biometric = "1.1.0"
 androidWorkManager = "2.11.0"
 androidDocumentFile = "1.1.0"
+localbroadcastmanager = "1.1.0"
+swiperefreshlayout = "1.1.0"
 
 #compose
 composeMaterial = "1.10.2"
@@ -88,6 +90,8 @@ fragmentKtx = { module = "androidx.fragment:fragment-ktx", version.ref = "fragme
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 androidWorkManager = { module = "androidx.work:work-runtime-ktx", version.ref = "androidWorkManager" }
 androidDocumentFile = { module = "androidx.documentfile:documentfile", version.ref = "androidDocumentFile" }
+androidLocalBroadcastManager = { module = "androidx.localbroadcastmanager:localbroadcastmanager", version.ref = "localbroadcastmanager" }
+androidSwipeRefreshLayout = { module = "androidx.swiperefreshlayout:swiperefreshlayout", version.ref = "swiperefreshlayout" }
 androidCustomTabs = { module = "androidx.browser:browser", version.ref = "customTabs" }
 
 #compose

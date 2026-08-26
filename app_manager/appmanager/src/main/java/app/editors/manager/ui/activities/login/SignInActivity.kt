@@ -138,7 +138,7 @@ class SignInActivity : BaseAppActivity() {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
-            com.facebook.common.R.id.home -> {
+            android.R.id.home -> {
                 onBackPressed()
                 return true
             }

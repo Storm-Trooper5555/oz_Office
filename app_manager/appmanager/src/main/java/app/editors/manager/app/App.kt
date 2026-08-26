@@ -68,7 +68,6 @@ class App : Application(), MessengerServiceApp {
     var isAnalyticEnable = true
         set(value) {
             field = value
-            initCrashlytics()
         }
 
     private var _appComponent: AppComponent? = null
