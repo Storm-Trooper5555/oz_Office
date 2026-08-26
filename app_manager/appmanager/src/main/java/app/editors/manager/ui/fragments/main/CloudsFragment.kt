@@ -7,7 +7,6 @@ import android.view.ViewGroup
 import app.documents.core.model.cloud.WebdavProvider
 import app.editors.manager.R
 import app.editors.manager.databinding.FragmentChooseCloudsBinding
-import app.editors.manager.ui.activities.login.PortalsActivity
 import app.editors.manager.ui.activities.login.WebDavLoginActivity
 import app.editors.manager.ui.fragments.base.BaseAppFragment
 
@@ -54,13 +53,6 @@ class CloudsFragment : BaseAppFragment() {
 
     fun init() {
         setActionBarTitle(getString(R.string.fragment_clouds_title))
-
-        viewBinding?.cloudsItemOnlyOffice?.bind(
-            R.drawable.ic_storage_onlyoffice,
-            R.string.cloud_only_office
-        ) {
-            PortalsActivity.show(requireActivity())
-        }
 
         viewBinding?.cloudsItemNextCloud?.bind(
             R.drawable.ic_storage_nextcloud,
