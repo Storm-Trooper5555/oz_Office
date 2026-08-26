@@ -18,7 +18,6 @@ import app.documents.core.network.share.ShareService
 import app.documents.core.network.webdav.WebDavService
 import app.documents.core.providers.CloudFileProvider
 import app.documents.core.providers.LocalFileProvider
-import app.documents.core.providers.OneDriveFileProvider
 import app.documents.core.providers.RecentFileProvider
 import app.documents.core.providers.RoomProvider
 import app.documents.core.providers.WebDavFileProvider
@@ -56,9 +55,6 @@ import app.editors.manager.mvp.presenters.main.MainActivityPresenter
 import app.editors.manager.mvp.presenters.main.MainPagerPresenter
 import app.editors.manager.mvp.presenters.storage.ConnectPresenter
 import app.editors.manager.mvp.presenters.storage.SelectPresenter
-import app.editors.manager.mvp.presenters.storages.DocsDropboxPresenter
-import app.editors.manager.mvp.presenters.storages.DocsGoogleDrivePresenter
-import app.editors.manager.mvp.presenters.storages.DocsOneDrivePresenter
 import app.editors.manager.ui.activities.login.PortalsActivity
 import app.editors.manager.ui.activities.login.WebDavLoginActivity
 import app.editors.manager.ui.activities.main.PasscodeActivity
@@ -85,7 +81,6 @@ import app.editors.manager.ui.fragments.storage.ConnectFragment
 import app.editors.manager.ui.fragments.storage.SelectFragment
 import app.editors.manager.ui.fragments.storage.WebDavStorageFragment
 import app.editors.manager.ui.fragments.storage.WebTokenFragment
-import app.editors.manager.ui.fragments.storages.DocsDropboxFragment
 import app.editors.manager.viewModels.login.EnterpriseCreateValidateViewModel
 import app.editors.manager.viewModels.login.EnterprisePhoneViewModel
 import app.editors.manager.viewModels.login.EnterprisePortalViewModel
@@ -179,7 +174,6 @@ interface AppComponent : MessengerServiceDependencies {
     fun inject(onlyOfficeCloudPresenter: OnlyOfficeCloudPresenter)
     fun inject(cloudsFragment: CloudsFragment)
     fun inject(webDavLoginActivity: WebDavLoginActivity)
-    fun inject(DocsDropboxFragment: DocsDropboxFragment)
 
     /*
     * Main
@@ -196,9 +190,6 @@ interface AppComponent : MessengerServiceDependencies {
     fun inject(mediaAdapter: MediaAdapter?)
     fun inject(accountsPresenter: CloudAccountPresenter?)
     fun inject(mainPagerPresenter: MainPagerPresenter?)
-    fun inject(docsOneDrivePresenter: DocsOneDrivePresenter?)
-    fun inject(docsDropboxPresenter: DocsDropboxPresenter?)
-    fun inject(docsGoogleDrivePresenter: DocsGoogleDrivePresenter?)
     fun inject(appSettingsFragment: AppSettingsFragment)
 
     /*
@@ -224,7 +215,6 @@ interface AppComponent : MessengerServiceDependencies {
     /*
     * Content provider
     * */
-    fun inject(oneDriveFileProvider: OneDriveFileProvider?)
     fun inject(docsRecentPresenter: DocsRecentPresenter?)
     fun inject(authPagerFragment: AuthPagerFragment?)
     fun inject(enterpriseAppAuthPresenter: EnterpriseAppAuthPresenter?)

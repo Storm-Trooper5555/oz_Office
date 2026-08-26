@@ -138,23 +138,17 @@ object ActionMenuItemsFactory {
             )
 
             // sort block
-            val notOneDrive = provider !is PortalProvider.Onedrive
-            if (provider is PortalProvider.Storage && notOneDrive) {
-                add(ActionMenuItem.Divider)
-                add(ActionMenuItem.Title.get(asc, sortBy))
-            } else {
-                add(
-                    ActionMenuItem.SortBy.get(
-                        listOfNotNull(
-                            ActionMenuItem.Title,
-                            ActionMenuItem.Type,
-                            ActionMenuItem.Size,
-                            ActionMenuItem.Author.takeIf { !section.isDevice && notOneDrive },
-                            ActionMenuItem.Date
-                        ).map { it.get(asc, sortBy) }
-                    )
+            add(
+                ActionMenuItem.SortBy.get(
+                    listOfNotNull(
+                        ActionMenuItem.Title,
+                        ActionMenuItem.Type,
+                        ActionMenuItem.Size,
+                        ActionMenuItem.Author.takeIf { !section.isDevice },
+                        ActionMenuItem.Date
+                    ).map { it.get(asc, sortBy) }
                 )
-            }
+            )
 
             // empty trash
             if (section.isTrash) {

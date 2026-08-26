@@ -165,9 +165,6 @@ internal class AccountRepositoryImpl(
         with(accountManager) {
             when (account.portal.provider) {
                 is PortalProvider.Webdav -> setPassword(account.accountName, null)
-                PortalProvider.Dropbox,
-                PortalProvider.GoogleDrive,
-                PortalProvider.Onedrive -> setToken(account.accountName, null)
                 else -> {
                     setPassword(account.accountName, null)
                     setToken(account.accountName, null)

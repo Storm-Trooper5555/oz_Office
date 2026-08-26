@@ -12,7 +12,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.toColorInt
 import androidx.core.view.isVisible
 import app.documents.core.model.cloud.Access
-import app.documents.core.model.cloud.CloudAccount
 import app.documents.core.model.cloud.PortalProvider
 import app.documents.core.model.cloud.UserType
 import app.documents.core.model.cloud.WebdavProvider
@@ -25,7 +24,6 @@ import app.documents.core.network.share.models.ShareType
 import app.editors.manager.R
 import app.editors.manager.managers.utils.GlideUtils.setRoomLogo
 import app.editors.manager.mvp.models.ui.AccessUI
-import com.bumptech.glide.Glide
 import com.google.android.material.imageview.ShapeableImageView
 import lib.toolkit.base.managers.tools.FileExtensionUtils
 import lib.toolkit.base.managers.tools.FileExtensions
@@ -70,31 +68,6 @@ object ManagerUiUtils {
                 ContextCompat.getDrawable(
                     image.context,
                     R.drawable.ic_storage_webdav
-                )
-            )
-        }
-    }
-
-    fun ImageView.setOneDriveImage() {
-        this.setImageDrawable(
-            ContextCompat.getDrawable(
-                this.context,
-                R.drawable.ic_storage_onedrive
-            )
-        )
-    }
-
-    fun ImageView.setDropboxImage(account: CloudAccount, token: String) {
-        if (account.avatarUrl.isNotEmpty()) {
-            Glide.with(this)
-                .load(GlideUtils.getCorrectLoad(account.avatarUrl, token))
-                .apply(GlideUtils.avatarOptions)
-                .into(this)
-        } else {
-            this.setImageDrawable(
-                ContextCompat.getDrawable(
-                    this.context,
-                    R.drawable.ic_storage_dropbox
                 )
             )
         }

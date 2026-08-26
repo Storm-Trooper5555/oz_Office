@@ -42,11 +42,6 @@ object FirebaseUtils {
         onRatingApp?.onRatingApp(false)
     }
 
-    fun isGoogleDriveEnable(block: (isEnable: Boolean) -> Unit) {
-        // FOSS stub: Google Drive feature flag disabled
-        block(false)
-    }
-
     @JvmStatic
     fun isCaptchaEnable(block: (isEnable: Boolean) -> Unit) {
         // FOSS stub: captcha disabled (hCaptcha removed)

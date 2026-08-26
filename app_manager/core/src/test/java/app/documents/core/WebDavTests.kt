@@ -116,12 +116,12 @@ class WebdavProviderTest {
 
     @Test(expected = IllegalArgumentException::class)
     fun `valueOf Dropbox PortalProvider throws IllegalArgumentException`() {
-        WebdavProvider.valueOf(PortalProvider.Dropbox)
+        WebdavProvider.valueOf(PortalProvider.Cloud.DocSpace)
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun `valueOf GoogleDrive PortalProvider throws IllegalArgumentException`() {
-        WebdavProvider.valueOf(PortalProvider.GoogleDrive)
+        WebdavProvider.valueOf(PortalProvider.Cloud.Personal)
     }
 
     @Test

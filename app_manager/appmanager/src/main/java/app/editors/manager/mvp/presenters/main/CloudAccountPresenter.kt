@@ -172,9 +172,6 @@ class CloudAccountPresenter : BaseLoginPresenter<CloudAccountView>() {
 
     private fun showLoginFragment(account: CloudAccount) {
         when (val provider = account.portal.provider) {
-            PortalProvider.Dropbox -> viewState.onDropboxLogin()
-            PortalProvider.GoogleDrive -> viewState.onGoogleDriveLogin()
-            PortalProvider.Onedrive -> viewState.onOneDriveLogin()
             is PortalProvider.Webdav -> viewState.onWebDavLogin(
                 Json.encodeToString(account),
                 provider.provider

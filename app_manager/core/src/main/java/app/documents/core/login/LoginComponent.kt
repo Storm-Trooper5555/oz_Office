@@ -30,9 +30,6 @@ interface LoginComponent {
 
     val accountRepository: AccountRepository
     val cloudLoginRepository: CloudLoginRepository
-    val googleLoginRepository: GoogleLoginRepository
-    val dropboxLoginRepository: DropboxLoginRepository
-    val onedriveLoginRepository: OnedriveLoginRepository
     val webdavLoginRepository: WebdavLoginRepository
     val owncloudLoginRepository: OwnCloudLoginRepository
 }

@@ -13,9 +13,6 @@ import androidx.recyclerview.selection.SelectionTracker
 import androidx.recyclerview.selection.StorageStrategy
 import app.documents.core.model.cloud.CloudAccount
 import app.documents.core.model.cloud.WebdavProvider
-import app.documents.core.network.common.utils.DropboxUtils
-import app.documents.core.network.common.utils.GoogleDriveUtils
-import app.documents.core.network.common.utils.OneDriveUtils
 import app.editors.manager.R
 import app.editors.manager.databinding.CloudsAccountsLayoutBinding
 import app.editors.manager.mvp.presenters.main.CloudAccountPresenter
@@ -33,7 +30,6 @@ import app.editors.manager.ui.adapters.CloudAccountAdapter
 import app.editors.manager.ui.dialogs.AccountContextDialog
 import app.editors.manager.ui.dialogs.fragments.IBaseDialogFragment
 import app.editors.manager.ui.fragments.base.BaseAppFragment
-import app.editors.manager.ui.fragments.base.StorageLoginFragment
 import app.editors.manager.ui.fragments.login.EnterprisePortalFragment
 import app.editors.manager.ui.popup.CloudAccountPopup
 import kotlinx.serialization.encodeToString
@@ -287,30 +283,6 @@ class CloudAccountFragment : BaseAppFragment(),
             SignInActivity.showPortalSignIn(this, portal, login)
 
         }
-    }
-
-    override fun onGoogleDriveLogin() {
-        showFragment(
-            StorageLoginFragment.newInstance(GoogleDriveUtils.storage),
-            StorageLoginFragment.TAG,
-            false
-        )
-    }
-
-    override fun onDropboxLogin() {
-        showFragment(
-            StorageLoginFragment.newInstance(DropboxUtils.storage),
-            StorageLoginFragment.TAG,
-            false
-        )
-    }
-
-    override fun onOneDriveLogin() {
-        showFragment(
-            StorageLoginFragment.newInstance(OneDriveUtils.storage),
-            StorageLoginFragment.TAG,
-            false
-        )
     }
 
     override fun onError(message: String?) {

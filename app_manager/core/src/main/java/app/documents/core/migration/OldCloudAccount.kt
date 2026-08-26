@@ -79,9 +79,6 @@ fun OldCloudAccount.toCloudAccountWithTokenAndPassword():
                 provider = when {
                     isPersonal -> PortalProvider.Cloud.Personal
                     isWebDav -> PortalProvider.Webdav(WebdavProvider.valueOf(webDavProvider.orEmpty()), webDavPath.orEmpty())
-                    isOneDrive -> PortalProvider.Onedrive
-                    isGoogleDrive -> PortalProvider.GoogleDrive
-                    isDropbox -> PortalProvider.Dropbox
                     else -> PortalProvider.default
                 }
             )

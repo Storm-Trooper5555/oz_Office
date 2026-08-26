@@ -5,14 +5,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.MenuItem
 import app.documents.core.model.cloud.WebdavProvider
-import app.documents.core.network.common.utils.DropboxUtils
-import app.documents.core.network.common.utils.GoogleDriveUtils
-import app.documents.core.network.common.utils.OneDriveUtils
 import app.documents.core.network.manager.models.explorer.CloudFolder
 import app.editors.manager.app.App
 import app.editors.manager.databinding.ActivityWebDavLoginBinding
 import app.editors.manager.ui.activities.base.BaseAppActivity
-import app.editors.manager.ui.fragments.base.StorageLoginFragment
 import app.editors.manager.ui.fragments.login.WebDavSignInFragment
 import app.editors.manager.ui.interfaces.WebDavInterface
 import lib.toolkit.base.managers.utils.getSerializable
@@ -23,10 +19,6 @@ class WebDavLoginActivity : BaseAppActivity(), WebDavInterface {
         private const val KEY_PROVIDER = "KEY_PROVIDER"
         private const val KEY_TAG_FRAGMENT = "KEY_TAG_FRAGMENT"
         const val KEY_ACCOUNT = "KEY_ACCOUNT "
-
-        const val ONEDRIVE_FRAGMENT_VALUE = 1
-        const val DROPBOX_FRAGMENT_VALUE = 2
-        const val GOOGLEDRIVE_FRAGMENT_VALUE = 3
 
         @JvmStatic
         fun show(activity: Activity, provider: WebdavProvider? = null, account: String?, fragment: Int = 0) {
@@ -78,12 +70,7 @@ class WebDavLoginActivity : BaseAppActivity(), WebDavInterface {
     }
 
     private fun showFragment() {
-        when (intent.getIntExtra(KEY_TAG_FRAGMENT, 0)) {
-            ONEDRIVE_FRAGMENT_VALUE -> showOneDriveSignInFragment()
-            DROPBOX_FRAGMENT_VALUE -> showDropboxSignInFragment()
-            GOOGLEDRIVE_FRAGMENT_VALUE -> showGoogleDriveSignInFragment()
-            else -> showSignInFragment()
-        }
+        showSignInFragment()
     }
 
     private fun showSignInFragment() {
@@ -93,27 +80,6 @@ class WebDavLoginActivity : BaseAppActivity(), WebDavInterface {
                 intent.getStringExtra(KEY_ACCOUNT),
             ),
             null
-        )
-    }
-
-    private fun showOneDriveSignInFragment() {
-        showFragment(
-            StorageLoginFragment.newInstance(OneDriveUtils.storage),
-            StorageLoginFragment.TAG
-        )
-    }
-
-    private fun showDropboxSignInFragment() {
-        showFragment(
-            StorageLoginFragment.newInstance(DropboxUtils.storage),
-            StorageLoginFragment.TAG
-        )
-    }
-
-    private fun showGoogleDriveSignInFragment() {
-        showFragment(
-            StorageLoginFragment.newInstance(GoogleDriveUtils.storage),
-            StorageLoginFragment.TAG
         )
     }
 }

@@ -14,9 +14,7 @@ import app.documents.core.providers.RecentFileProvider
 import app.editors.manager.R
 import app.editors.manager.app.App
 import app.editors.manager.app.accountOnline
-import app.editors.manager.managers.utils.StorageUtils
 import app.editors.manager.mvp.views.main.DocsRecentView
-import app.editors.manager.ui.fragments.base.BaseStorageDocsFragment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
@@ -270,7 +268,6 @@ class DocsRecentPresenter : DocsBasePresenter<DocsRecentView, RecentFileProvider
     override fun updateDocument(id: String, uri: Uri) {
         val provider = context.accountOnline?.portal?.provider ?: return
         when (provider) {
-            is PortalProvider.Storage -> updateStorageDocument(uri)
             is PortalProvider.Webdav -> updateWebdavDocument(uri)
             else -> super.updateDocument(item?.fileId.orEmpty(), uri)
         }
@@ -283,16 +280,6 @@ class DocsRecentPresenter : DocsBasePresenter<DocsRecentView, RecentFileProvider
                 .doOnComplete { getRecentFiles() }
                 .doOnError(::fetchError)
                 .subscribe()
-        )
-    }
-
-    private fun updateStorageDocument(uri: Uri) {
-        StorageUtils.updateDocument(
-            context = context,
-            uri = uri,
-            folderId = item?.path.orEmpty(),
-            storage = context.accountOnline?.portal?.provider as? PortalProvider.Storage ?: return,
-            tag = BaseStorageDocsFragment.KEY_UPDATE
         )
     }
 

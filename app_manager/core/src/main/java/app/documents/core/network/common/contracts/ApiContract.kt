@@ -198,9 +198,6 @@ object ApiContract {
         const val ROOM_TEMPLATES_FOLDER = 30
 
         const val WEB_DAV = 100
-        const val GOOGLE_DRIVE = 110
-        const val DROPBOX = 111
-        const val ONEDRIVE = 112
 
         const val LOCAL_RECENT = 200
 
@@ -245,9 +242,6 @@ object ApiContract {
         }
 
         sealed class Storage(type: Int) : Section(type) {
-            object GoogleDrive : Storage(SectionType.GOOGLE_DRIVE)
-            object Dropbox : Storage(SectionType.DROPBOX)
-            object OneDrive : Storage(SectionType.ONEDRIVE)
         }
 
         val isRoom: Boolean get() = this is Room
@@ -279,9 +273,6 @@ object ApiContract {
                     SectionType.CLOUD_VIRTUAL_ROOM -> Room.Virtual
                     SectionType.CLOUD_ARCHIVE_ROOM -> Room.Archive
                     SectionType.LOCAL_RECENT -> LocalRecent
-                    SectionType.GOOGLE_DRIVE -> Storage.GoogleDrive
-                    SectionType.DROPBOX -> Storage.Dropbox
-                    SectionType.ONEDRIVE -> Storage.OneDrive
                     else -> Common
                 }
         }
@@ -362,14 +353,6 @@ object ApiContract {
     }
 
     object Storage {
-        const val BOXNET = "Box"
-        const val DROPBOX = "DropboxV2"
-        const val GOOGLEDRIVE = "GoogleDrive"
-        const val ONEDRIVE = "OneDrive"
-        const val SKYDRIVE = "SkyDrive"
-        const val GOOGLE = "Google"
-        const val SHAREPOINT = "SharePoint"
-        const val YANDEX = "Yandex"
         const val OWNCLOUD = "OwnCloud"
         const val NEXTCLOUD = "Nextcloud"
         const val KDRIVE = "KDrive"

@@ -1,16 +1,8 @@
 package app.editors.manager.managers.utils
 
-import android.content.Context
-import android.net.Uri
-import androidx.work.Data
-import androidx.work.OneTimeWorkRequest
-import androidx.work.WorkManager
-import app.documents.core.model.cloud.PortalProvider
 import app.documents.core.network.common.contracts.ApiContract
 import app.documents.core.network.common.contracts.StorageContract
 import app.editors.manager.R
-import app.editors.manager.managers.works.BaseStorageUploadWork
-import app.editors.manager.managers.works.dropbox.UploadWork
 import kotlinx.serialization.Serializable
 import lib.toolkit.base.managers.utils.StringUtils.getEncodedString
 import java.util.TreeMap
@@ -36,60 +28,6 @@ sealed class Storage(
 
         return providerKey == other.providerKey
     }
-
-    @Serializable
-    data object Box : Storage(
-        providerKey = ApiContract.Storage.BOXNET,
-        icon = R.drawable.ic_storage_box,
-        iconLarge = R.drawable.ic_storage_box_logo,
-        title = R.string.storage_select_box,
-        filterValue = "Box"
-    )
-
-    @Serializable
-    data object Dropbox : Storage(
-        providerKey = ApiContract.Storage.DROPBOX,
-        icon = R.drawable.ic_storage_dropbox,
-        iconLarge = R.drawable.ic_storage_dropbox_logo,
-        title = R.string.storage_select_drop_box,
-        filterValue = "DropBox"
-    )
-
-    @Serializable
-    data object GoogleDrive : Storage(
-        providerKey = ApiContract.Storage.GOOGLEDRIVE,
-        icon = R.drawable.ic_storage_google,
-        iconLarge = R.drawable.ic_storage_googledrive_logo,
-        title = R.string.storage_select_google_drive,
-        filterValue = "GoogleDrive"
-    )
-
-    @Serializable
-    data object OneDrive : Storage(
-        providerKey = ApiContract.Storage.ONEDRIVE,
-        icon = R.drawable.ic_storage_onedrive,
-        iconLarge = R.drawable.ic_storage_onedrive_logo,
-        title = R.string.storage_select_one_drive,
-        filterValue = "OneDrive"
-    )
-
-    @Serializable
-    data object SharePoint : Storage(
-        providerKey = ApiContract.Storage.SHAREPOINT,
-        icon = R.drawable.ic_storage_sharepoint,
-        iconLarge = R.drawable.ic_storage_sharepoint_logo,
-        title = R.string.storage_select_share_point,
-        filterValue = "SharePoint"
-    )
-
-    @Serializable
-    data object Yandex : Storage(
-        providerKey = ApiContract.Storage.YANDEX,
-        icon = R.drawable.ic_storage_yandex,
-        iconLarge = R.drawable.ic_storage_yandex_disk_logo,
-        title = R.string.storage_select_yandex,
-        filterValue = "Yandex"
-    )
 
     @Serializable
     data object OwnCloud : Storage(
@@ -131,12 +69,6 @@ sealed class Storage(
 
         fun get(providerKey: String?): Storage? {
             return when (providerKey) {
-                ApiContract.Storage.BOXNET -> Box
-                ApiContract.Storage.DROPBOX -> Dropbox
-                ApiContract.Storage.GOOGLEDRIVE -> GoogleDrive
-                ApiContract.Storage.ONEDRIVE -> OneDrive
-                ApiContract.Storage.SHAREPOINT -> SharePoint
-                ApiContract.Storage.YANDEX -> Yandex
                 ApiContract.Storage.OWNCLOUD -> OwnCloud
                 ApiContract.Storage.NEXTCLOUD -> Nextcloud
                 ApiContract.Storage.KDRIVE -> KDrive
@@ -155,10 +87,6 @@ object StorageUtils {
         }
 
         return when (providerKey) {
-            ApiContract.Storage.BOXNET -> getBoxUrl(clientId, redirectUrl)
-            ApiContract.Storage.DROPBOX -> getDropboxUrl(clientId, redirectUrl)
-            ApiContract.Storage.GOOGLEDRIVE -> getGoogleDriveUrl(clientId, redirectUrl)
-            ApiContract.Storage.ONEDRIVE -> getOneDriveUrl(clientId, redirectUrl)
             ApiContract.Storage.OWNCLOUD -> getOwnCloudUrl(authUrl.orEmpty(), clientId, redirectUrl)
             else -> null
         }
@@ -178,55 +106,6 @@ object StorageUtils {
 
     fun getStorageFilterValue(providerKey: String?): String {
         return Storage.get(providerKey)?.filterValue.orEmpty()
-    }
-
-    /*
-     * Get Box instance for request token
-     * */
-    private fun getBoxUrl(clientId: String, redirectUrl: String): String {
-        val uriMap = TreeMap<String, String>()
-        uriMap[StorageContract.ARG_RESPONSE_TYPE] = StorageContract.Box.VALUE_RESPONSE_TYPE
-        uriMap[StorageContract.ARG_CLIENT_ID] = clientId
-        uriMap[StorageContract.ARG_REDIRECT_URI] = redirectUrl
-        return getUrl(StorageContract.Box.AUTH_URL, uriMap)
-    }
-
-    /*
-     * Get DropBox instance for request token
-     * */
-    private fun getDropboxUrl(clientId: String, redirectUrl: String): String {
-        val uriMap = TreeMap<String, String>()
-        uriMap[StorageContract.ARG_RESPONSE_TYPE] = StorageContract.DropBox.VALUE_RESPONSE_TYPE
-        uriMap[StorageContract.ARG_CLIENT_ID] = clientId
-        uriMap[StorageContract.ARG_REDIRECT_URI] = redirectUrl
-        uriMap[StorageContract.ARG_TOKEN_ACCESS] = StorageContract.DropBox.VALUE_ACCESS_TYPE
-        return getUrl(StorageContract.DropBox.AUTH_URL, uriMap)
-    }
-
-    /*
-     * Get Google instance for request token
-     * */
-    private fun getGoogleDriveUrl(clientId: String, redirectUrl: String): String {
-        val uriMap = TreeMap<String, String>()
-        uriMap[StorageContract.ARG_APPROVAL_PROMPT] = StorageContract.Google.VALUE_APPROVAL_PROMPT
-        uriMap[StorageContract.ARG_RESPONSE_TYPE] = StorageContract.Google.VALUE_RESPONSE_TYPE
-        uriMap[StorageContract.ARG_ACCESS_TYPE] = StorageContract.Google.VALUE_ACCESS_TYPE
-        uriMap[StorageContract.ARG_SCOPE] = StorageContract.Google.VALUE_SCOPE
-        uriMap[StorageContract.ARG_CLIENT_ID] = clientId
-        uriMap[StorageContract.ARG_REDIRECT_URI] = redirectUrl
-        return getUrl(StorageContract.Google.AUTH_URL, uriMap)
-    }
-
-    /*
-     * Get OneDrive instance for request token
-     * */
-    private fun getOneDriveUrl(clientId: String, redirectUrl: String): String {
-        val uriMap = TreeMap<String, String>()
-        uriMap[StorageContract.ARG_CLIENT_ID] = clientId
-        uriMap[StorageContract.ARG_REDIRECT_URI] = redirectUrl
-        uriMap[StorageContract.ARG_RESPONSE_TYPE] = StorageContract.OneDrive.VALUE_RESPONSE_TYPE
-        uriMap[StorageContract.ARG_SCOPE] = StorageContract.OneDrive.VALUE_SCOPE
-        return getUrl(StorageContract.OneDrive.AUTH_URL, uriMap)
     }
 
     /*
@@ -255,32 +134,5 @@ object StorageUtils {
         }
         stringBuilder.deleteCharAt(stringBuilder.length - 1)
         return getEncodedString(stringBuilder.toString()).orEmpty()
-    }
-
-    fun updateDocument(
-        context: Context,
-        folderId: String,
-        storage: PortalProvider.Storage,
-        uri: Uri,
-        tag: String
-    ) {
-        val workManager = WorkManager.getInstance(context)
-
-        val clazz = when (storage) {
-            PortalProvider.Dropbox -> UploadWork::class.java
-            PortalProvider.GoogleDrive -> app.editors.manager.managers.works.googledrive.UploadWork::class.java
-            PortalProvider.Onedrive -> app.editors.manager.managers.works.onedrive.UploadWork::class.java
-        }
-
-        val data = Data.Builder()
-            .putString(BaseStorageUploadWork.TAG_FOLDER_ID, folderId)
-            .putString(BaseStorageUploadWork.KEY_TAG, tag)
-            .putString(BaseStorageUploadWork.TAG_UPLOAD_FILES, uri.toString())
-
-        val request = OneTimeWorkRequest.Builder(clazz)
-            .setInputData(data.build())
-            .build()
-
-        workManager.enqueue(request)
     }
 }
