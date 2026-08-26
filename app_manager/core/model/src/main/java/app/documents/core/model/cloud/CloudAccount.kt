@@ -20,17 +20,8 @@ data class CloudAccount(
     val isWebDav: Boolean
         get() = portal.provider is PortalProvider.Webdav
 
-    val isGoogleDrive: Boolean
-        get() = portal.provider == PortalProvider.GoogleDrive
-
-    val isOneDrive: Boolean
-        get() = portal.provider == PortalProvider.Onedrive
-
-    val isDropbox: Boolean
-        get() = portal.provider == PortalProvider.Dropbox
-
     val isStorage: Boolean
-        get() = isGoogleDrive || isOneDrive || isDropbox
+        get() = isWebDav
 
     val accountName: String
         get() = "$login@${portal.url}"

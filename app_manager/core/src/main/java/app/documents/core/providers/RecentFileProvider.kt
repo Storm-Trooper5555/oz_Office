@@ -33,10 +33,7 @@ import javax.inject.Inject
 class RecentFileProvider @Inject constructor(
     private val accountRepository: AccountRepository,
     private val cloudFileProvider: CloudFileProvider,
-    private val webDavFileProvider: WebDavFileProvider,
-    private val oneDriveFileProvider: OneDriveFileProvider,
-    private val googleDriveFileProvider: GoogleDriveFileProvider,
-    private val dropboxFileProvider: DropboxFileProvider
+    private val webDavFileProvider: WebDavFileProvider
 ) : BaseFileProvider, BaseCloudFileProvider {
 
     override fun openFile(
@@ -72,10 +69,6 @@ class RecentFileProvider @Inject constructor(
                     }
 
                     when (val provider = recentAccount.portal.provider) {
-                        is PortalProvider.Storage -> {
-                            openStorageFile(recent, provider, editType)
-                        }
-
                         is PortalProvider.Webdav -> {
                             openWebDavFile(recent, editType)
                         }
@@ -136,34 +129,6 @@ class RecentFileProvider @Inject constructor(
                     is NetworkResult.Success<FileOpenResult> -> emit(result.data)
                     is NetworkResult.Loading -> Unit
                 }
-            }
-        }
-    }
-
-    private suspend fun FlowCollector<FileOpenResult>.openStorageFile(
-        recent: Recent,
-        provider: PortalProvider,
-        editType: EditType
-    ) {
-        when (provider) {
-            is PortalProvider.Onedrive -> oneDriveFileProvider
-            is PortalProvider.GoogleDrive -> googleDriveFileProvider
-            is PortalProvider.Dropbox -> dropboxFileProvider
-            else -> return emit(FileOpenResult.RecentNoAccount())
-        }.openFile(
-            cloudFile = CloudFile().apply {
-                title = recent.name
-                id = recent.fileId
-                fileExst = StringUtils.getExtensionFromPath(recent.name)
-                pureContentLength = recent.size
-            },
-            editType = editType,
-            canBeShared = false
-        ).collect { result ->
-            when (result) {
-                is NetworkResult.Error -> emit(FileOpenResult.RecentFileNotFound())
-                is NetworkResult.Success<FileOpenResult> -> emit(result.data)
-                is NetworkResult.Loading -> Unit
             }
         }
     }

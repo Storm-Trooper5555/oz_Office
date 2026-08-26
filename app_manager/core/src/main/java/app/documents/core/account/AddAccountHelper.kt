@@ -70,8 +70,6 @@ class AddAccountHelper @Inject constructor(
             isSslState = json.optString(OldCloudAccount::isSslState.name) == "1",
             isOnline = json.optString(OldCloudAccount::isOnline.name) == "1",
             isWebDav = json.optString(OldCloudAccount::isWebDav.name) == "1",
-            isOneDrive = json.optString(OldCloudAccount::isOneDrive.name) == "1",
-            isDropbox = json.optString(OldCloudAccount::isDropbox.name) == "1",
             isAdmin = json.optString(OldCloudAccount::isAdmin.name) == "1",
             isVisitor = json.optString(OldCloudAccount::isVisitor.name) == "1"
         ).toCloudAccountWithTokenAndPassword()

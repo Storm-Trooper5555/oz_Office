@@ -16,8 +16,6 @@ import app.editors.manager.R
 import app.editors.manager.databinding.AccountListItemLayoutBinding
 import app.editors.manager.managers.utils.GlideUtils
 import app.editors.manager.managers.utils.ManagerUiUtils
-import app.editors.manager.managers.utils.ManagerUiUtils.setDropboxImage
-import app.editors.manager.managers.utils.ManagerUiUtils.setOneDriveImage
 import com.bumptech.glide.Glide
 import lib.toolkit.base.managers.extensions.inflate
 import lib.toolkit.base.managers.utils.AccountUtils
@@ -127,8 +125,6 @@ class CloudAccountViewHolder(val view: View) : RecyclerView.ViewHolder(view) {
             imageCheck.isVisible = !isSelection && isOnline
 
             when {
-                account.isOneDrive -> accountAvatar.setOneDriveImage()
-                account.isDropbox -> accountAvatar.setDropboxImage(account, token.orEmpty())
                 account.isWebDav -> {
                     accountItemName.text = account.login
                     ManagerUiUtils.setWebDavImage(account.portal.provider as? PortalProvider.Webdav, accountAvatar)

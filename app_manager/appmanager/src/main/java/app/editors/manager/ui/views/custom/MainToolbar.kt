@@ -56,14 +56,6 @@ class MainToolbar @JvmOverloads constructor(
             subtitle.text = cloudAccount.portal.url
             if (cloudAccount.isWebDav) {
                 setWebDavAvatar(cloudAccount.portal.provider)
-            } else if (cloudAccount.isOneDrive) {
-                setOneDriveAvatar()
-            } else if(cloudAccount.isDropbox) {
-                if(cloudAccount.avatarUrl.isEmpty()) {
-                    setDropboxAvatar()
-                } else {
-                    loadAvatar(cloudAccount)
-                }
             } else {
                 loadAvatar(cloudAccount)
             }
@@ -79,8 +71,7 @@ class MainToolbar @JvmOverloads constructor(
         )?.let {
             val url = if (
                 cloudAccount.avatarUrl.contains(ApiContract.SCHEME_HTTP) ||
-                cloudAccount.avatarUrl.contains(ApiContract.SCHEME_HTTPS) ||
-                cloudAccount.isDropbox || cloudAccount.isGoogleDrive
+                cloudAccount.avatarUrl.contains(ApiContract.SCHEME_HTTPS)
             ) {
                 cloudAccount.avatarUrl
             } else {
@@ -94,24 +85,6 @@ class MainToolbar @JvmOverloads constructor(
             Glide.with(context).load(R.drawable.ic_account_placeholder)
                 .into(toolbarIcon)
         }
-    }
-
-    private fun setOneDriveAvatar() {
-        toolbarIcon.setImageDrawable(
-            ContextCompat.getDrawable(
-                context,
-                R.drawable.ic_storage_onedrive
-            )
-        )
-    }
-
-    private fun setDropboxAvatar() {
-        toolbarIcon.setImageDrawable(
-            ContextCompat.getDrawable(
-                context,
-                R.drawable.ic_storage_dropbox
-            )
-        )
     }
 
     private fun setWebDavAvatar(provider: PortalProvider) {

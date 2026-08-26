@@ -46,9 +46,6 @@ import app.editors.manager.ui.fragments.main.DocsWebDavFragment
 import app.editors.manager.ui.fragments.main.MainPagerFragment
 import app.editors.manager.ui.fragments.main.OnlyOfficeCloudFragment
 import app.editors.manager.ui.fragments.main.settings.AppSettingsFragment
-import app.editors.manager.ui.fragments.storages.DocsDropboxFragment
-import app.editors.manager.ui.fragments.storages.DocsGoogleDriveFragment
-import app.editors.manager.ui.fragments.storages.DocsOneDriveFragment
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -567,11 +564,8 @@ class MainActivity : BaseAppActivity(), MainActivityView, BaseBottomDialog.OnBot
             checkVPNConnection()
             return
         } else {
-            val fragment = when (accountOnline?.portal?.provider) {
-                PortalProvider.Dropbox -> DocsDropboxFragment.newInstance()
-                PortalProvider.GoogleDrive -> DocsGoogleDriveFragment.newInstance()
-                PortalProvider.Onedrive -> DocsOneDriveFragment.newInstance()
-                is PortalProvider.Webdav -> DocsWebDavFragment.newInstance(WebdavProvider.valueOf(accountOnline?.portal?.provider!!))
+            val fragment = when (val provider = accountOnline?.portal?.provider) {
+                is PortalProvider.Webdav -> DocsWebDavFragment.newInstance(WebdavProvider.valueOf(provider))
                 is PortalProvider.Cloud -> {
                     if (presenter.isAppColdStart) {
                         showActionButton(false)

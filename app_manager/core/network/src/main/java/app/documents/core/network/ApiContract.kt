@@ -34,18 +34,6 @@ const val ARG_APPROVAL_PROMPT = "approval_prompt"
 const val ARG_SCOPE = "scope"
 const val ARG_CODE = "code"
 
-const val GOOGLE_DRIVE_AUTH_URL = "https://oauth2.googleapis.com/"
-const val GOOGLE_DRIVE_BASE_URL = "https://www.googleapis.com/"
-const val GOOGLE_DRIVE_URL = "drive.google.com"
-
-const val DROPBOX_BASE_URL = "https://api.dropboxapi.com/"
-const val DROPBOX_PORTAL_URL = "dropbox.com"
-
-const val ONEDRIVE_AUTH_URL = "https://login.microsoftonline.com/"
-const val ONEDRIVE_PORTAL_URL = "graph.microsoft.com"
-const val ONEDRIVE_API_VERSION = "v1.0"
-const val ONEDRIVE_VALUE_SCOPE = "User.Read files.readwrite.all offline_access"
-
 const val OWNCLOUD_CLIENT_ID = "web"
 const val OWNCLOUD_CLIENT_SECRET = ""
 const val OWNCLOUD_REDIRECT_SUFFIX = "/oidc-callback.html"

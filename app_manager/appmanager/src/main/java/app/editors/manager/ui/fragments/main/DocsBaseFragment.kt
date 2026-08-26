@@ -55,7 +55,6 @@ import app.editors.manager.ui.dialogs.explorer.ExplorerContextItem
 import app.editors.manager.ui.dialogs.explorer.ExplorerContextState
 import app.editors.manager.ui.dialogs.fragments.OperationDialogFragment
 import app.editors.manager.ui.fragments.base.ListFragment
-import app.editors.manager.ui.fragments.storages.DocsOneDriveFragment
 import app.editors.manager.ui.views.custom.PlaceholderViews
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -1120,8 +1119,6 @@ abstract class DocsBaseFragment : ListFragment(), DocsBaseView, BaseAdapter.OnIt
         if (fragment is MainPagerFragment) {
             val hideToolbarInfo = presenter.toolbarState == ToolbarState.None
             fragment.setToolbarState(isVisible, hideToolbarInfo)
-        } else if (fragment is DocsOneDriveFragment) {
-            fragment.setToolbarState(isVisible)
         }
     }
 

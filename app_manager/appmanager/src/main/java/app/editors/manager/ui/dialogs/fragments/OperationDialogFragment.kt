@@ -18,9 +18,6 @@ import app.editors.manager.databinding.FragmentDialogOperationBinding
 import app.editors.manager.mvp.models.states.OperationsState.OperationType
 import app.editors.manager.mvp.presenters.main.DocsBasePresenter
 import app.editors.manager.ui.fragments.operations.DocsCloudOperationFragment
-import app.editors.manager.ui.fragments.operations.DocsDropboxOperationFragment
-import app.editors.manager.ui.fragments.operations.DocsGoogleDriveOperationFragment
-import app.editors.manager.ui.fragments.operations.DocsOneDriveOperationFragment
 import app.editors.manager.ui.fragments.operations.DocsOperationSectionFragment
 import app.editors.manager.ui.fragments.operations.DocsWebDavOperationFragment
 import kotlinx.coroutines.Dispatchers
@@ -161,24 +158,6 @@ class OperationDialogFragment : BaseDialogFragment() {
                         )
                     } else {
                         when (account.portal.provider) {
-                            PortalProvider.Dropbox -> {
-                                DocsDropboxOperationFragment.newInstance(
-                                    operationType = operationType,
-                                    explorer = explorer
-                                )
-                            }
-                            PortalProvider.GoogleDrive -> {
-                                DocsGoogleDriveOperationFragment.newInstance(
-                                    operationType = operationType,
-                                    explorer = explorer
-                                )
-                            }
-                            PortalProvider.Onedrive -> {
-                                DocsOneDriveOperationFragment.newInstance(
-                                    operationType = operationType,
-                                    explorer = explorer
-                                )
-                            }
                             is PortalProvider.Webdav -> {
                                 DocsWebDavOperationFragment.newInstance(
                                     operationType = operationType,

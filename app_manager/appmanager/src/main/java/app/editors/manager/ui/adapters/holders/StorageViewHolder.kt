@@ -28,30 +28,6 @@ class StorageViewHolder(view: View, clickListener: BaseAdapter.OnItemClickListen
             storageItemImage.setPadding(0, 0, 0, 0)
             storageItemImage.alpha = 1.0f
             when (id) {
-                ApiContract.Storage.BOXNET -> {
-                    storageItemImage.setImageResource(R.drawable.ic_storage_box)
-                    storageItemTitle.setText(R.string.storage_select_box)
-                }
-                ApiContract.Storage.DROPBOX -> {
-                    storageItemImage.setImageResource(R.drawable.ic_storage_dropbox)
-                    storageItemTitle.setText(R.string.storage_select_drop_box)
-                }
-                ApiContract.Storage.SHAREPOINT -> {
-                    storageItemImage.setImageResource(R.drawable.ic_storage_sharepoint)
-                    storageItemTitle.setText(R.string.storage_select_share_point)
-                }
-                ApiContract.Storage.GOOGLEDRIVE -> {
-                    storageItemImage.setImageResource(R.drawable.ic_storage_google)
-                    storageItemTitle.setText(R.string.storage_select_google_drive)
-                }
-                ApiContract.Storage.ONEDRIVE -> {
-                    storageItemImage.setImageResource(R.drawable.ic_storage_onedrive)
-                    storageItemTitle.setText(R.string.storage_select_one_drive)
-                }
-                ApiContract.Storage.YANDEX -> {
-                    storageItemImage.setImageResource(R.drawable.ic_storage_yandex)
-                    storageItemTitle.setText(R.string.storage_select_yandex)
-                }
                 ApiContract.Storage.OWNCLOUD -> {
                     storageItemImage.setImageResource(R.drawable.ic_storage_owncloud)
                     storageItemTitle.setText(R.string.storage_select_own_cloud)

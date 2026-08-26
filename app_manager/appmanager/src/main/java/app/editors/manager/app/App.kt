@@ -16,9 +16,6 @@ import app.documents.core.network.common.RequestsCollector
 import app.documents.core.network.manager.ManagerService
 import app.documents.core.network.room.RoomService
 import app.documents.core.network.share.ShareService
-import app.documents.core.network.storages.dropbox.api.DropboxProvider
-import app.documents.core.network.storages.googledrive.api.GoogleDriveProvider
-import app.documents.core.network.storages.onedrive.api.OneDriveProvider
 import app.documents.core.network.webdav.WebDavService
 import app.documents.core.providers.CloudFileProvider
 import app.documents.core.providers.LocalFileProvider
@@ -29,12 +26,6 @@ import app.documents.shared.di.MessengerServiceComponent
 import app.editors.manager.BuildConfig
 import app.editors.manager.di.component.AppComponent
 import app.editors.manager.di.component.DaggerAppComponent
-import app.editors.manager.di.component.DaggerDropboxComponent
-import app.editors.manager.di.component.DaggerGoogleDriveComponent
-import app.editors.manager.di.component.DaggerOneDriveComponent
-import app.editors.manager.di.component.DropboxComponent
-import app.editors.manager.di.component.GoogleDriveComponent
-import app.editors.manager.di.component.OneDriveComponent
 import app.editors.manager.managers.utils.KeyStoreUtils
 import lib.toolkit.base.managers.utils.ActivitiesUtils
 import java.util.Locale
@@ -74,24 +65,6 @@ class App : Application(), MessengerServiceApp {
     val appComponent: AppComponent
         get() = checkNotNull(_appComponent) {
             "App component can't be null"
-        }
-
-    private var _dropboxComponent: DropboxComponent? = null
-    val dropboxComponent: DropboxComponent
-        get() = checkNotNull(_dropboxComponent) {
-            "Dropbox component can't be null"
-        }
-
-    private var _googleDriveComponent: GoogleDriveComponent? = null
-    val googleDriveComponent: GoogleDriveComponent
-        get() = checkNotNull(_googleDriveComponent) {
-            "GoogleDrive component can't be null"
-        }
-
-    private var _oneDriveComponent: OneDriveComponent? = null
-    val oneDriveComponent: OneDriveComponent
-        get() = checkNotNull(_oneDriveComponent) {
-            "OneDrive component can't be null"
         }
 
     private var _loginComponent: LoginComponent? = null
@@ -134,27 +107,6 @@ class App : Application(), MessengerServiceApp {
 
     override fun destroyMessengerServiceComponent() {
         _messengerServiceComponent = null
-    }
-
-    fun refreshDropboxInstance() {
-        _dropboxComponent = DaggerDropboxComponent
-            .builder()
-            .appComponent(appComponent)
-            .build()
-    }
-
-    fun refreshGoogleDriveInstance() {
-        _googleDriveComponent = DaggerGoogleDriveComponent
-            .builder()
-            .appComponent(appComponent)
-            .build()
-    }
-
-    fun refreshOneDriveInstance() {
-        _oneDriveComponent = DaggerOneDriveComponent
-            .builder()
-            .appComponent(appComponent)
-            .build()
     }
 
     fun refreshLoginComponent(portal: CloudPortal?) {
@@ -221,9 +173,6 @@ class App : Application(), MessengerServiceApp {
 
     private fun initDagger(context: Context) {
         refreshAppComponent(context)
-        refreshDropboxInstance()
-        refreshGoogleDriveInstance()
-        refreshOneDriveInstance()
         RequestsCollector.setDeveloperMode(appComponent.preference.developMode)
     }
 
@@ -239,24 +188,6 @@ val Context.appComponent: AppComponent
     get() = when (this) {
         is App -> this.appComponent
         else -> this.applicationContext.appComponent
-    }
-
-val Context.oneDriveProvider: OneDriveProvider
-    get() = when (this) {
-        is App -> oneDriveComponent.oneDriveProvider
-        else -> applicationContext.oneDriveProvider
-    }
-
-val Context.dropboxProvider: DropboxProvider
-    get() = when (this) {
-        is App -> dropboxComponent.dropboxProvider
-        else -> applicationContext.dropboxProvider
-    }
-
-val Context.googleDriveProvider: GoogleDriveProvider
-    get() = when (this) {
-        is App -> googleDriveComponent.googleDriveProvider
-        else -> applicationContext.googleDriveProvider
     }
 
 val Context.api: ManagerService
