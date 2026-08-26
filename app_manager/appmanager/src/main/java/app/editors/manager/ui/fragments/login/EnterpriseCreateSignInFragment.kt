@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import androidx.core.widget.addTextChangedListener
+import app.editors.manager.R
 import app.editors.manager.databinding.FragmentLoginEnterpriseCreateSigninBinding
 import app.editors.manager.mvp.presenters.login.EnterpriseCreateLoginPresenter
 import app.editors.manager.mvp.views.login.EnterpriseCreateSignInView
