@@ -3,7 +3,7 @@ on:
 
 jobs:
   build-apk:
-    runs-on: docker://offistrmobile-ci:latest
+    runs-on: offistrmobile-ci
     timeout-minutes: 90
     steps:
       - name: Check out repository
