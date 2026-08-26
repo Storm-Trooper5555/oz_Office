@@ -90,7 +90,6 @@ class DocsWebDavPresenter : DocsBasePresenter<DocsWebDavView, WebDavFileProvider
     }
 
     override fun fetchError(throwable: Throwable) {
-        App.getApp().oneDriveComponent
         context.accountOnline?.let { account ->
             val webdavProvider = (account.portal.provider as? PortalProvider.Webdav)?.provider
             val config = App.getApp().appComponent.owncloudTokenDataSource.config

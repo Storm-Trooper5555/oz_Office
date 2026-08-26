@@ -63,13 +63,10 @@ class SelectPresenter : MvpPresenter<SelectView>() {
         val nextcloud = Storage(name = ApiContract.Storage.NEXTCLOUD)
         val owncloud = Storage(name = ApiContract.Storage.OWNCLOUD)
         val kDrive = Storage(name = ApiContract.Storage.KDRIVE)
-        val sharePoint = Storage(name = ApiContract.Storage.SHAREPOINT)
-        val yandex = Storage(name = ApiContract.Storage.YANDEX)
         val webDav = Storage(name = ApiContract.Storage.WEBDAV)
         storages.add(nextcloud)
         storages.add(owncloud)
         storages.add(kDrive)
-        storages.add(sharePoint)
         val array = jsonObject.getJSONArray("response")
         for (i in 0 until array.length()) {
             val arrayString = array.getJSONArray(i)
@@ -91,7 +88,6 @@ class SelectPresenter : MvpPresenter<SelectView>() {
                 storages.add(storage)
             }
         }
-        storages.add(yandex)
         storages.add(webDav)
         return storages
     }
@@ -105,17 +101,9 @@ class SelectPresenter : MvpPresenter<SelectView>() {
             var url = ""
             var title = "WebDav service"
             when (key) {
-                ApiContract.Storage.YANDEX -> {
-                    url = StorageContract.WevDav.URL_YANDEX
-                    title = context.getString(R.string.storage_select_yandex)
-                }
                 ApiContract.Storage.KDRIVE -> {
                     url = StorageContract.WevDav.URL_KDRIVE
                     title = context.getString(R.string.storage_select_kdrive)
-                }
-                ApiContract.Storage.SHAREPOINT -> {
-                    title = context.getString(R.string.storage_select_share_point)
-                    key = ApiContract.Storage.WEBDAV
                 }
                 ApiContract.Storage.OWNCLOUD -> {
                     title = context.getString(R.string.storage_select_own_cloud)
