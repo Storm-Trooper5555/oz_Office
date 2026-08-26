@@ -12,7 +12,6 @@ import app.editors.manager.app.App
 import app.editors.manager.managers.utils.FirebaseUtils
 import app.editors.manager.mvp.presenters.base.BasePresenter
 import app.editors.manager.mvp.views.base.BaseView
-import com.google.android.gms.auth.UserRecoverableAuthException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import moxy.presenterScope
@@ -84,7 +83,6 @@ abstract class BaseLoginPresenter<View : BaseView> : BasePresenter<View>() {
                 when (result) {
                     is LoginResult.Success -> onAccountCreateSuccess(result.cloudAccount)
                     is LoginResult.Error -> when (val exception = result.exception) {
-                        is UserRecoverableAuthException -> onGooglePermission(exception.intent)
                         else -> fetchError(exception)
                     }
 

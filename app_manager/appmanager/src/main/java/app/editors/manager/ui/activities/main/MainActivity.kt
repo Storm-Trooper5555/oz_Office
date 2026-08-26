@@ -49,9 +49,6 @@ import app.editors.manager.ui.fragments.main.settings.AppSettingsFragment
 import app.editors.manager.ui.fragments.storages.DocsDropboxFragment
 import app.editors.manager.ui.fragments.storages.DocsGoogleDriveFragment
 import app.editors.manager.ui.fragments.storages.DocsOneDriveFragment
-import com.google.android.gms.tasks.Task
-import com.google.android.play.core.review.ReviewInfo
-import com.google.android.play.core.review.ReviewManagerFactory
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -462,17 +459,6 @@ class MainActivity : BaseAppActivity(), MainActivityView, BaseBottomDialog.OnBot
 
     override fun onShowPlayMarket(releaseId: String) {
         showPlayMarket(releaseId)
-    }
-
-    override fun onShowInAppReview(reviewInfo: ReviewInfo) {
-        ReviewManagerFactory.create(this).launchReviewFlow(this, reviewInfo)
-            .addOnCompleteListener { task: Task<Void?> ->
-                if (task.isSuccessful) {
-                    presenter.onRateOff()
-                } else {
-                    presenter.onRateOff()
-                }
-            }
     }
 
     override fun onShowApp(releaseId: String) {

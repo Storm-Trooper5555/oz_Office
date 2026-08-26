@@ -209,6 +209,9 @@ dependencies {
     implementation(libs.appcompat)
     implementation(libs.biometric)
     implementation(libs.fragmentKtx)
+    implementation(libs.androidDocumentFile)
+    implementation(libs.androidLocalBroadcastManager)
+    implementation(libs.androidSwipeRefreshLayout)
 
     // RecyclerView
     implementation(libs.recyclerView)

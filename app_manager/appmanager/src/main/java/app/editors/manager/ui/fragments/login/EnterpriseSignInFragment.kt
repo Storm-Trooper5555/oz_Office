@@ -29,7 +29,6 @@ import app.editors.manager.ui.fragments.base.BaseAppFragment
 import app.editors.manager.ui.views.custom.SocialViews
 import app.editors.manager.ui.views.custom.SocialViews.OnSocialNetworkCallbacks
 import app.editors.manager.ui.views.edits.BaseWatcher
-import com.google.android.gms.auth.GoogleAuthUtil
 import lib.toolkit.base.ui.dialogs.common.CommonDialog
 import lib.toolkit.base.ui.dialogs.common.CommonDialog.Dialogs
 import moxy.presenter.InjectPresenter
@@ -312,10 +311,9 @@ class EnterpriseSignInFragment : BaseAppFragment(), CommonSignInView, CommonDial
     }
 
     override fun onGoogleSuccess(account: Account) {
-        onWaitingDialog()
-        val scope = requireContext().getString(R.string.google_scope)
-        val accessToken = GoogleAuthUtil.getToken(requireContext(), account, scope)
-        presenter.signInWithProvider(accessToken, ApiContract.Social.GOOGLE)
+        // Google Sign-In removed in FOSS build
+        hideDialog()
+        showSnackBar(R.string.socials_google_failed_auth)
     }
 
     override fun onGoogleFailed() {

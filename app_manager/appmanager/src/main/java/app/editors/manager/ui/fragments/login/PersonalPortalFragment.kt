@@ -35,7 +35,6 @@ import app.editors.manager.ui.views.custom.SocialViews
 import app.editors.manager.ui.views.custom.SocialViews.OnSocialNetworkCallbacks
 import app.editors.manager.ui.views.edits.BaseWatcher
 import app.editors.manager.viewModels.login.RemoteUrlViewModel
-import com.google.android.gms.auth.GoogleAuthUtil
 import lib.toolkit.base.ui.dialogs.common.CommonDialog.Dialogs
 import moxy.presenter.InjectPresenter
 
@@ -235,10 +234,8 @@ class PersonalPortalFragment : BaseAppFragment(), CommonSignInView, OnSocialNetw
     }
 
     override fun onGoogleSuccess(account: Account) {
-        onWaitingDialog()
-        val scope = requireContext().getString(R.string.google_scope)
-        val accessToken = GoogleAuthUtil.getToken(requireContext(), account, scope)
-        personalSignInPresenter.signInWithProvider(accessToken, ApiContract.Social.GOOGLE)
+        // Google Sign-In removed in FOSS build
+        showSnackBar(R.string.socials_google_failed_auth)
     }
 
     override fun onGoogleFailed() {
