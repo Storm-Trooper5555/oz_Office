@@ -1,0 +1,68 @@
+#pragma once
+
+#include <odr/internal/abstract/archive.hpp>
+#include <odr/internal/common/path.hpp>
+
+#include <iosfwd>
+#include <memory>
+#include <vector>
+
+namespace odr::internal::abstract {
+class File;
+}
+
+namespace odr::internal::zip {
+namespace util {
+class Archive;
+}
+
+class ZipArchive final : public abstract::Archive {
+public:
+  ZipArchive();
+  explicit ZipArchive(const std::shared_ptr<util::Archive> &archive);
+
+  [[nodiscard]] std::shared_ptr<abstract::Filesystem>
+  as_filesystem() const override;
+
+  void save(std::ostream &out) const override;
+
+  class Entry;
+
+  using Iterator = std::vector<Entry>::const_iterator;
+
+  [[nodiscard]] Iterator begin() const;
+  [[nodiscard]] Iterator end() const;
+
+  [[nodiscard]] Iterator find(const RelPath &path) const;
+
+  Iterator insert_file(Iterator at, RelPath path,
+                       std::shared_ptr<abstract::File> file,
+                       std::uint32_t compression_level = 6);
+  Iterator insert_directory(Iterator at, RelPath path);
+
+  class Entry {
+  public:
+    Entry(RelPath path, std::shared_ptr<abstract::File> file,
+          std::uint32_t compression_level);
+
+    [[nodiscard]] bool is_file() const;
+    [[nodiscard]] bool is_directory() const;
+    [[nodiscard]] const RelPath &path() const;
+    [[nodiscard]] std::shared_ptr<abstract::File> file() const;
+    [[nodiscard]] std::uint32_t compression_level() const;
+
+    void file(std::shared_ptr<abstract::File> file);
+
+  private:
+    RelPath m_path;
+    std::shared_ptr<abstract::File> m_file;
+    std::uint32_t m_compression_level{6};
+
+    friend Iterator;
+  };
+
+private:
+  std::vector<Entry> m_entries;
+};
+
+} // namespace odr::internal::zip

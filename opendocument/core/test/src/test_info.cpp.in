@@ -1,0 +1,7 @@
+#include <test_info.hpp>
+
+namespace odr::test {
+
+std::string_view info::odr_test_data_path() noexcept { return "${ODR_TEST_DATA_DIRECTORY}"; }
+
+} // namespace odr::test

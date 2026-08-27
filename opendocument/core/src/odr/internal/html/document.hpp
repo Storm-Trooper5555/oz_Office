@@ -1,0 +1,18 @@
+#pragma once
+
+#include <memory>
+#include <string>
+
+namespace odr {
+class Document;
+struct HtmlConfig;
+class HtmlService;
+class Logger;
+} // namespace odr
+
+namespace odr::internal::html {
+
+HtmlService create_document_service(const Document &document, HtmlConfig config,
+                                    const Logger &logger);
+
+} // namespace odr::internal::html

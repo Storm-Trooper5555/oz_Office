@@ -1,0 +1,318 @@
+#include <odr/exceptions.hpp>
+#include <odr/file.hpp>
+#include <odr/html.hpp>
+#include <odr/logger.hpp>
+
+#include <odr/internal/common/file.hpp>
+#include <odr/internal/html/pdf_file.hpp>
+#include <odr/internal/pdf/pdf_file.hpp>
+
+#include <internal/pdf/pdf_test_file_builder.hpp>
+
+#include <memory>
+#include <sstream>
+#include <string>
+
+#include <gtest/gtest.h>
+
+using namespace odr;
+using namespace odr::internal;
+using PdfFileBuilder = odr::test::pdf::PdfFileBuilder;
+
+namespace {
+
+std::shared_ptr<pdf::PdfFile> open_pdf(const std::string &bytes) {
+  return std::make_shared<pdf::PdfFile>(std::make_shared<MemoryFile>(bytes));
+}
+
+HtmlService make_service(const std::string &bytes, const HtmlConfig &config) {
+  const odr::PdfFile file(open_pdf(bytes));
+  const Logger logger = Logger::null();
+  return internal::html::create_pdf_service(file, config, logger);
+}
+
+std::string render_path(const HtmlService &service, const std::string &path) {
+  std::ostringstream out;
+  service.write(path, out);
+  return std::move(out).str();
+}
+
+std::string render_html(const std::string &bytes, const PdfTextMode mode,
+                        const std::string &path = "document.html") {
+  HtmlConfig config;
+  config.pdf_text_mode = mode;
+  return render_path(make_service(bytes, config), path);
+}
+
+bool contains(const std::string &haystack, const std::string &needle) {
+  return haystack.find(needle) != std::string::npos;
+}
+
+std::size_t count(const std::string &haystack, const std::string &needle) {
+  std::size_t result = 0;
+  for (std::size_t i = haystack.find(needle); i != std::string::npos;
+       i = haystack.find(needle, i + needle.size())) {
+    ++result;
+  }
+  return result;
+}
+
+/// A three-page mini-PDF whose first page carries four `/Link` annotations: a
+/// `/URI` action, a direct `/Dest` array to page 2, a `/GoTo` action to a named
+/// destination (`chap3` → page 3, via the catalog `/Dests`), and a `/URI`
+/// action with a `javascript:` scheme (which must not become a live link).
+std::string link_annotations_mini_pdf() {
+  PdfFileBuilder builder;
+  builder
+      .object("<< /Type /Catalog /Pages 2 0 R "
+              "/Dests << /chap3 [5 0 R /Fit] >> >>")
+      .object("<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>")
+      .object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+              "/Annots [6 0 R 7 0 R 8 0 R 9 0 R] >>")
+      .object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
+      .object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
+      .object("<< /Type /Annot /Subtype /Link /Rect [100 700 200 720] "
+              "/A << /S /URI /URI (http://example.com/?a=1&b=2) >> >>")
+      .object("<< /Type /Annot /Subtype /Link /Rect [100 600 200 620] "
+              "/Dest [4 0 R /Fit] >>")
+      .object("<< /Type /Annot /Subtype /Link /Rect [100 500 200 520] "
+              "/A << /S /GoTo /D (chap3) >> >>")
+      .object("<< /Type /Annot /Subtype /Link /Rect [100 400 200 420] "
+              "/A << /S /URI /URI (javascript:alert\\(1\\)) >> >>");
+  return builder.trailer("/Root 1 0 R").build_classic();
+}
+
+/// A two-page mini-PDF with an `/Info` dictionary. `/Title` is a UTF-16BE
+/// (BOM) hex string ("HI"), the rest literal (PDFDocEncoding) strings.
+std::string info_mini_pdf() {
+  PdfFileBuilder builder;
+  builder.object("<< /Type /Catalog /Pages 2 0 R >>")
+      .object("<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>")
+      .object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
+      .object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>")
+      .object("<< /Title <FEFF00480049> /Author (Ada Lovelace) "
+              "/Producer (odr-test) >>");
+  return builder.trailer("/Root 1 0 R /Info 5 0 R").build_classic();
+}
+
+/// A one-page mini-PDF drawing `content` with a non-embedded Helvetica as
+/// `/F1`, whose standard-14 metrics give the glyph advances without a font
+/// program.
+std::string text_mini_pdf(const std::string &content) {
+  PdfFileBuilder builder;
+  builder.object("<< /Type /Catalog /Pages 2 0 R >>")
+      .object("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+      .object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+              "/Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>")
+      .stream_object("", content)
+      .object("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  return builder.trailer("/Root 1 0 R").build_classic();
+}
+
+} // namespace
+
+// `/Info` document-information strings and the page count surface through
+// `file_meta()`; a `/Title` UTF-16BE string is decoded to UTF-8.
+TEST(PdfFile, file_meta_carries_info_and_page_count) {
+  const std::shared_ptr<pdf::PdfFile> file = open_pdf(info_mini_pdf());
+  const FileMeta meta = file->file_meta();
+
+  EXPECT_EQ(meta.type, FileType::portable_document_format);
+  EXPECT_EQ(meta.document_type, DocumentType::text);
+  ASSERT_TRUE(meta.entry_count.has_value());
+  EXPECT_EQ(*meta.entry_count, 2u);
+
+  ASSERT_TRUE(meta.title.has_value());
+  EXPECT_EQ(*meta.title, "HI");
+  ASSERT_TRUE(meta.author.has_value());
+  EXPECT_EQ(*meta.author, "Ada Lovelace");
+  ASSERT_TRUE(meta.producer.has_value());
+  EXPECT_EQ(*meta.producer, "odr-test");
+  EXPECT_FALSE(meta.subject.has_value());
+  EXPECT_FALSE(meta.keywords.has_value());
+}
+
+// A file with no `/Info` still reports its page count; the `/Info` strings stay
+// unset rather than empty.
+TEST(PdfFile, file_meta_without_info) {
+  PdfFileBuilder builder;
+  builder.object("<< /Type /Catalog /Pages 2 0 R >>")
+      .object("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+      .object("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>");
+  const std::string pdf = builder.trailer("/Root 1 0 R").build_classic();
+
+  const std::shared_ptr<pdf::PdfFile> file = open_pdf(pdf);
+  const FileMeta meta = file->file_meta();
+
+  EXPECT_EQ(meta.document_type, DocumentType::text);
+  ASSERT_TRUE(meta.entry_count.has_value());
+  EXPECT_EQ(*meta.entry_count, 1u);
+  EXPECT_FALSE(meta.title.has_value());
+  EXPECT_FALSE(meta.author.has_value());
+}
+
+// `/Link` annotations render as `<a>` overlays: a `/URI` action → external href
+// (with `&` attr-escaped), a direct `/Dest` and a named `/GoTo` → internal
+// `#pN` anchors that carry `target="_self"` (overriding `<base
+// target="_blank">`); each page div carries a matching `id`. An active-scheme
+// `/URI` is dropped.
+TEST(PdfFile, link_annotations_render_as_anchors) {
+  const std::string pdf = link_annotations_mini_pdf();
+  for (const PdfTextMode mode :
+       {PdfTextMode::dual_layer, PdfTextMode::single_layer}) {
+    const std::string html = render_html(pdf, mode);
+    EXPECT_TRUE(contains(html, R"(id="p1")"))
+        << "mode " << static_cast<int>(mode);
+    EXPECT_TRUE(contains(html, R"(id="p3")"))
+        << "mode " << static_cast<int>(mode);
+    EXPECT_TRUE(contains(html, R"(href="http://example.com/?a=1&amp;b=2")"))
+        << "mode " << static_cast<int>(mode);
+    EXPECT_TRUE(contains(html, R"(href="#p2" target="_self")"))
+        << "mode " << static_cast<int>(mode);
+    EXPECT_TRUE(contains(html, R"(href="#p3" target="_self")"))
+        << "mode " << static_cast<int>(mode);
+    // The `javascript:` action is not emitted as a link.
+    EXPECT_FALSE(contains(html, "javascript:alert"))
+        << "mode " << static_cast<int>(mode);
+  }
+}
+
+// A `Tm` scaling x and y differently takes the CSS matrix path: glyphs shown
+// one `Tj` at a time read as one word, and a real gap keeps its space.
+TEST(PdfFile, anisotropic_placement_does_not_space_out_glyphs) {
+  const std::string tight = render_html(
+      text_mini_pdf("BT /F1 12 Tf 0.9 0 0 1 72 700 Tm (H) Tj (i) Tj ET"),
+      PdfTextMode::dual_layer);
+  EXPECT_TRUE(contains(tight, ">H</span>"));
+  EXPECT_TRUE(contains(tight, ">i</span>"));
+  EXPECT_FALSE(contains(tight, R"(<span class="sg)"));
+
+  const std::string spaced =
+      render_html(text_mini_pdf("BT /F1 12 Tf 0.9 0 0 1 72 700 Tm (H) Tj (i) "
+                                "Tj 0.9 0 0 1 200 700 Tm (t) Tj (o) Tj ET"),
+                  PdfTextMode::dual_layer);
+  EXPECT_TRUE(contains(spaced, R"(<span class="sg)"));
+}
+
+// Runs one CSS matrix can place share a selection block and carry the PDF's
+// advances as widths, rather than each getting a box shrink-wrapped around the
+// fallback font. A whitespace-only run has no `.sr`, so the spacer takes its
+// advance.
+TEST(PdfFile, matrix_runs_flow_into_one_selection_block) {
+  const std::string html =
+      render_html(text_mini_pdf("BT /F1 12 Tf 0.9 0 0 1 72 700 Tm "
+                                "(H) Tj (i) Tj ( ) Tj (t) Tj (o) Tj ET"),
+                  PdfTextMode::dual_layer);
+
+  // `.t ... i` is the selection layer's block; the glyph layer keeps one per
+  // matrix run and is not what this asserts.
+  EXPECT_EQ(count(html, R"( i">)"), 1u);
+  EXPECT_TRUE(contains(html, ">Hi</span>"));
+  EXPECT_TRUE(contains(html, ">to</span>"));
+  // Both words and the space between them carry a PDF-derived width.
+  EXPECT_EQ(count(html, R"(<span class="sr f1 w)"), 2u);
+  EXPECT_EQ(count(html, R"(<span class="sg f1 w)"), 1u);
+}
+
+// A standalone page view (`page{index}.html`) resolves internal links to the
+// target's page view file instead of a `#pN` anchor; the page div keeps its
+// document-global `id`.
+TEST(PdfFile, page_views_link_between_page_files) {
+  const std::string pdf = link_annotations_mini_pdf();
+  const std::string html = render_html(pdf, PdfTextMode::dual_layer,
+                                       /*path=*/"page0.html");
+  EXPECT_TRUE(contains(html, R"(id="p1")"));
+  EXPECT_FALSE(contains(html, R"(id="p2")"));
+  EXPECT_TRUE(contains(html, R"(href="page1.html" target="_self")"));
+  EXPECT_TRUE(contains(html, R"(href="page2.html" target="_self")"));
+
+  const std::string page3 = render_html(pdf, PdfTextMode::dual_layer,
+                                        /*path=*/"page2.html");
+  EXPECT_TRUE(contains(page3, R"(id="p3")"));
+}
+
+// The service exposes the combined document plus one view per page; the views
+// carry the page file names.
+TEST(PdfFile, page_views_are_listed) {
+  const HtmlService service =
+      make_service(link_annotations_mini_pdf(), HtmlConfig());
+  const HtmlViews &views = service.list_views();
+  ASSERT_EQ(views.size(), 4);
+  EXPECT_EQ(views.at(0).name(), "document");
+  EXPECT_EQ(views.at(0).path(), "document.html");
+  EXPECT_EQ(views.at(1).name(), "page1");
+  EXPECT_EQ(views.at(1).path(), "page0.html");
+  EXPECT_EQ(views.at(3).name(), "page3");
+  EXPECT_EQ(views.at(3).path(), "page2.html");
+}
+
+// With a nested `page_output_file_name`, cross-page hrefs are emitted
+// relative to the current page's own directory (the browser resolves them
+// against the current document, not the output root).
+TEST(PdfFile, page_views_nested_output_pattern_links_relatively) {
+  const std::string pdf = link_annotations_mini_pdf();
+
+  {
+    // Constant directory: siblings link by bare file name.
+    HtmlConfig config;
+    config.page_output_file_name = "pages/page{index}.html";
+    const HtmlService service = make_service(pdf, config);
+    EXPECT_EQ(service.list_views().at(1).path(), "pages/page0.html");
+    const std::string html = render_path(service, "pages/page0.html");
+    EXPECT_TRUE(contains(html, R"(href="page1.html" target="_self")"));
+    EXPECT_FALSE(contains(html, R"(href="pages/page1.html")"));
+  }
+
+  {
+    // Per-page directory: siblings climb out of their own directory.
+    HtmlConfig config;
+    config.page_output_file_name = "p{index}/index.html";
+    const HtmlService service = make_service(pdf, config);
+    const std::string html = render_path(service, "p0/index.html");
+    EXPECT_TRUE(contains(html, R"(href="../p1/index.html" target="_self")"));
+    EXPECT_TRUE(contains(html, R"(href="../p2/index.html" target="_self")"));
+  }
+}
+
+// `page_range_end` caps the rendered pages and views; internal links to pages
+// beyond the range are dropped rather than left dangling.
+TEST(PdfFile, page_range_end_caps_pages_views_and_links) {
+  HtmlConfig config;
+  config.page_range_end = 2;
+  const HtmlService service = make_service(link_annotations_mini_pdf(), config);
+
+  const HtmlViews &views = service.list_views();
+  ASSERT_EQ(views.size(), 3);
+  EXPECT_EQ(views.at(2).path(), "page1.html");
+
+  const std::string html = render_path(service, "document.html");
+  EXPECT_TRUE(contains(html, R"(id="p2")"));
+  EXPECT_FALSE(contains(html, R"(id="p3")"));
+  // The direct `/Dest` to page 2 stays; the `/GoTo` to page 3 is dropped.
+  EXPECT_TRUE(contains(html, R"(href="#p2")"));
+  EXPECT_FALSE(contains(html, R"(href="#p3")"));
+
+  EXPECT_THROW(render_path(service, "page2.html"), FileNotFound);
+}
+
+// `page_range_begin` skips leading pages while page views, ids and anchors
+// keep their document-global numbering.
+TEST(PdfFile, page_range_begin_keeps_global_numbering) {
+  HtmlConfig config;
+  config.page_range_begin = 1;
+  const HtmlService service = make_service(link_annotations_mini_pdf(), config);
+
+  const HtmlViews &views = service.list_views();
+  ASSERT_EQ(views.size(), 3);
+  EXPECT_EQ(views.at(1).name(), "page2");
+  EXPECT_EQ(views.at(1).path(), "page1.html");
+  EXPECT_EQ(views.at(2).name(), "page3");
+  EXPECT_EQ(views.at(2).path(), "page2.html");
+
+  const std::string html = render_path(service, "document.html");
+  EXPECT_FALSE(contains(html, R"(id="p1")"));
+  EXPECT_TRUE(contains(html, R"(id="p2")"));
+  EXPECT_TRUE(contains(html, R"(id="p3")"));
+
+  EXPECT_THROW(render_path(service, "page0.html"), FileNotFound);
+}

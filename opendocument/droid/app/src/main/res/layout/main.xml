@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+        android:id="@+id/main_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="start|top"
+        android:orientation="vertical">
+
+    <!--
+         owned by AdManager, which casts it to a LinearLayout and drives its visibility
+         itself. the landing and the document sit below it, so the banner pushes them down
+         rather than covering them.
+    -->
+    <LinearLayout
+            android:id="@+id/ad_container"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_alignParentTop="true"
+            android:layout_gravity="center_horizontal"
+            android:orientation="horizontal"
+            android:visibility="gone" />
+
+    <!-- holds LandingFragment, added once in MainActivity.onCreate -->
+    <FrameLayout
+            android:id="@+id/landing_container"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_below="@id/ad_container" />
+
+    <FrameLayout
+            android:id="@+id/document_container"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_below="@id/ad_container"
+            android:background="@color/document_background"
+            android:visibility="gone" />
+</RelativeLayout>

@@ -1,0 +1,1967 @@
+#include <odr/internal/pdf/pdf_document_parser.hpp>
+
+#include <odr/exceptions.hpp>
+#include <odr/logger.hpp>
+
+#include <odr/internal/font/cff_font.hpp>
+#include <odr/internal/font/sfnt_font.hpp>
+#include <odr/internal/font/type1_font.hpp>
+#include <odr/internal/font/type1_transform.hpp>
+#include <odr/internal/pdf/pdf_cmap_parser.hpp>
+#include <odr/internal/pdf/pdf_color.hpp>
+#include <odr/internal/pdf/pdf_document.hpp>
+#include <odr/internal/pdf/pdf_document_element.hpp>
+#include <odr/internal/pdf/pdf_encoding.hpp>
+#include <odr/internal/pdf/pdf_file_parser.hpp>
+#include <odr/internal/pdf/pdf_filter.hpp>
+#include <odr/internal/pdf/pdf_image.hpp>
+#include <odr/internal/util/stream_util.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <istream>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace odr::internal::pdf {
+
+namespace {
+
+struct State {
+  State(DocumentParser &parser, Document &document)
+      : m_parser(&parser), m_document(&document) {}
+
+  DocumentParser &parser() const { return *m_parser; }
+  Document &document() const { return *m_document; }
+
+  [[nodiscard]] XObject *find_x_object(const ObjectReference &reference) const {
+    const auto it = m_x_objects.find(reference);
+    return it != m_x_objects.end() ? it->second : nullptr;
+  }
+  void cache_x_object(const ObjectReference &reference, XObject *x_object) {
+    m_x_objects[reference] = x_object;
+  }
+
+  [[nodiscard]] Font *find_font(const ObjectReference &reference) const {
+    const auto it = m_fonts.find(reference);
+    return it != m_fonts.end() ? it->second : nullptr;
+  }
+  void cache_font(const ObjectReference &reference, Font *font) {
+    m_fonts[reference] = font;
+  }
+
+  [[nodiscard]] Pattern *find_pattern(const ObjectReference &reference) const {
+    const auto it = m_patterns.find(reference);
+    return it != m_patterns.end() ? it->second : nullptr;
+  }
+  void cache_pattern(const ObjectReference &reference, Pattern *pattern) {
+    m_patterns[reference] = pattern;
+  }
+
+  /// The `Pages` nodes on the current `/Kids` path. The page tree is required
+  /// to be acyclic (ISO 32000-1 7.7.3.2); without this a `/Kids` cycle recurses
+  /// until the stack overflows. `enter_pages` returns false on re-entry.
+  [[nodiscard]] bool enter_pages(const ObjectReference &reference) {
+    return m_active_pages.insert(reference).second;
+  }
+  void leave_pages(const ObjectReference &reference) {
+    m_active_pages.erase(reference);
+  }
+
+private:
+  DocumentParser *m_parser{};
+  Document *m_document{};
+
+  /// Memoized XObject elements. Registering one *before* parsing its
+  /// `/Resources` is what makes a cyclic form reference resolve to the
+  /// (still-being-built) element instead of recursing forever; the drawing side
+  /// then guards the cycle at render time.
+  std::map<ObjectReference, XObject *> m_x_objects;
+
+  /// Memoized Font elements. The HTML writer dedups `@font-face` rules by
+  /// `Font` pointer, so a duplicate element would re-inline the base64 font
+  /// program once per page.
+  std::map<ObjectReference, Font *> m_fonts;
+
+  /// Memoized Pattern elements; register-before-parse as for `m_x_objects`,
+  /// since a tiling pattern's `/Resources` may name patterns (even itself).
+  std::map<ObjectReference, Pattern *> m_patterns;
+
+  std::set<ObjectReference> m_active_pages;
+};
+
+/// RAII counterpart of `State::enter_pages` / `State::leave_pages`.
+class PagesScope {
+public:
+  PagesScope(State &state, const ObjectReference &reference)
+      : m_state{&state}, m_reference{reference},
+        m_entered{state.enter_pages(reference)} {}
+  ~PagesScope() {
+    if (m_entered) {
+      m_state->leave_pages(m_reference);
+    }
+  }
+  PagesScope(const PagesScope &) = delete;
+  PagesScope &operator=(const PagesScope &) = delete;
+
+  [[nodiscard]] bool entered() const { return m_entered; }
+
+private:
+  State *m_state;
+  ObjectReference m_reference;
+  bool m_entered;
+};
+
+/// Normalize /Rotate to {0, 90, 180, 270}: the spec requires a multiple of 90,
+/// but real files carry 360 and negatives.
+Integer normalize_rotate(Integer rotate) {
+  rotate = ((rotate % 360) + 360) % 360;
+  return (rotate / 90) * 90;
+}
+
+/// The attributes inherited through the `Pages` tree (ISO 32000-1 7.7.3.3,
+/// Table 30). Threaded down the recursion rather than walked back up through
+/// `/Parent` — no cycle risk, no re-reads. Each slot holds the nearest
+/// ancestor's value, possibly still an indirect reference; null = unset.
+struct PageAttributes {
+  /// US Letter, the lenience for a page tree that declares no `MediaBox` at
+  /// all. (`Object` is not a literal type, hence not `constexpr`.)
+  static const Object &default_media_box() {
+    static const auto value =
+        Object(Array({Object(Integer(0)), Object(Integer(0)),
+                      Object(Integer(612)), Object(Integer(792))}));
+    return value;
+  }
+
+  Object resources;
+  Object media_box;
+  Object crop_box;
+  Object rotate;
+
+  /// Overlay this node's own inheritable entries. A present-but-null entry
+  /// counts as absent (7.3.9).
+  void overlay(const Dictionary &dictionary) {
+    const auto take = [&](Object &slot, const std::string &key) {
+      if (dictionary.has_value(key)) {
+        slot = dictionary[key];
+      }
+    };
+    take(resources, "Resources");
+    take(media_box, "MediaBox");
+    take(crop_box, "CropBox");
+    take(rotate, "Rotate");
+  }
+
+  /// Write the resolved box/rotation onto `page` and return its `/Resources`
+  /// object for the caller to parse (7.7.3.4). Applies the Table-30 defaults.
+  Object resolve_into(Page &page, DocumentParser &parser,
+                      const ObjectReference &reference) const {
+    page.media_box = parser.resolve_object_copy(media_box);
+    if (!page.media_box.is_array()) {
+      ODR_WARNING(parser.logger(),
+                  "pdf: page " << reference
+                               << " has no /MediaBox, defaulting to US Letter");
+      page.media_box = default_media_box();
+    }
+
+    page.crop_box = parser.resolve_object_copy(crop_box);
+    if (!page.crop_box.is_array()) {
+      page.crop_box = page.media_box;
+    }
+
+    const Object resolved_rotate = parser.resolve_object_copy(rotate);
+    page.rotate = resolved_rotate.is_integer()
+                      ? normalize_rotate(resolved_rotate.as_integer())
+                      : 0;
+
+    if (resources.is_null()) {
+      ODR_WARNING(parser.logger(),
+                  "pdf: page "
+                      << reference
+                      << " has no /Resources, using an empty dictionary");
+      return Object(Dictionary());
+    }
+    return resources;
+  }
+};
+
+/// Parse a simple-font `/Encoding` (ISO 32000-1 9.6.6): a base-encoding name,
+/// or a dictionary overlaying `/Differences` onto `/BaseEncoding`. `nullopt`
+/// for an encoding we cannot represent.
+std::optional<Encoding> parse_encoding(DocumentParser &parser,
+                                       const Object &encoding_object) {
+  const Object resolved = parser.resolve_object_copy(encoding_object);
+
+  if (resolved.is_name()) {
+    if (const auto base = base_encoding_from_name(resolved.as_name())) {
+      return Encoding(*base);
+    }
+    ODR_WARNING(parser.logger(),
+                "pdf: unsupported /Encoding name " << resolved.as_name());
+    return std::nullopt;
+  }
+
+  if (!resolved.is_dictionary()) {
+    return std::nullopt;
+  }
+
+  const Dictionary &dictionary = resolved.as_dictionary();
+
+  // No `/BaseEncoding` means "the font's built-in encoding"; reading that from
+  // the font program is not wired here. Default to StandardEncoding, the right
+  // base for the non-symbolic Latin fonts this path targets.
+  auto base = BaseEncoding::standard;
+  if (dictionary.has_key("BaseEncoding")) {
+    const Object &base_object = dictionary["BaseEncoding"];
+    if (base_object.is_name()) {
+      if (const auto named = base_encoding_from_name(base_object.as_name())) {
+        base = *named;
+      } else {
+        // An explicitly named base we cannot represent: bail out rather than
+        // silently translating every byte through the wrong (Standard) table.
+        ODR_WARNING(parser.logger(),
+                    "pdf: unsupported /BaseEncoding " << base_object.as_name());
+        return std::nullopt;
+      }
+    }
+  }
+
+  Encoding encoding(base);
+
+  if (dictionary.has_key("Differences")) {
+    const Object differences =
+        parser.resolve_object_copy(dictionary["Differences"]);
+    if (differences.is_array()) {
+      std::uint32_t code = 0;
+      for (const Object &item : differences.as_array()) {
+        if (item.is_integer()) {
+          code = static_cast<std::uint32_t>(item.as_integer());
+        } else if (item.is_name() && code <= 0xFF) {
+          encoding.set_difference(static_cast<std::uint8_t>(code),
+                                  item.as_name());
+          ++code;
+        }
+      }
+    }
+  }
+
+  return encoding;
+}
+
+/// Parse a CIDFont's `/W` array into the `cid -> width` map. Entries are either
+/// `c [w1 w2 ...]` (CIDs c, c+1, ... get the listed widths) or `c_first c_last
+/// w` (the whole CID range gets `w`) — ISO 32000-1 9.7.4.3.
+void parse_cid_widths(const Array &w, Font &font) {
+  // guard against a pathological `c_first c_last` range exhausting memory
+  static constexpr std::uint32_t max_range = 70000;
+
+  std::size_t i = 0;
+  while (i < w.size()) {
+    if (!w[i].is_integer()) {
+      ++i;
+      continue;
+    }
+    const auto first = static_cast<std::uint32_t>(w[i].as_integer());
+    if (i + 1 < w.size() && w[i + 1].is_array()) {
+      const Array &list = w[i + 1].as_array();
+      for (std::size_t j = 0; j < list.size(); ++j) {
+        if (list[j].is_real()) {
+          font.cid_widths[first + static_cast<std::uint32_t>(j)] =
+              list[j].as_real();
+        }
+      }
+      i += 2;
+    } else if (i + 2 < w.size() && w[i + 1].is_integer() &&
+               w[i + 2].is_real()) {
+      const auto last = static_cast<std::uint32_t>(w[i + 1].as_integer());
+      const double width = w[i + 2].as_real();
+      if (last >= first && last - first < max_range) {
+        for (std::uint32_t c = first; c <= last; ++c) {
+          font.cid_widths[c] = width;
+        }
+      }
+      i += 3;
+    } else {
+      ++i;
+    }
+  }
+}
+
+/// The `/Matrix` of a form XObject: a 6-element number array `[a b c d e f]`,
+/// defaulting to identity when absent or malformed.
+util::math::Transform2D parse_matrix(DocumentParser &parser, Object object) {
+  parser.resolve_object(object);
+  if (!object.is_array()) {
+    return {};
+  }
+  const Array &array = object.as_array();
+  if (array.size() != 6) {
+    return {};
+  }
+  return {array[0].as_real(), array[1].as_real(), array[2].as_real(),
+          array[3].as_real(), array[4].as_real(), array[5].as_real()};
+}
+
+/// Load a `/FontDescriptor`'s embedded program as an `abstract::Font`:
+/// `/FontFile2` -> `SfntFont`, `/FontFile3` -> `SfntFont` or bare `CffFont` by
+/// its magic, `/FontFile` (Type1) -> CFF via `type1::to_cff` so it reuses the
+/// CFF path. A malformed program is logged and leaves `embedded_font` null, so
+/// the font still renders through the substitute path.
+void load_embedded_font(DocumentParser &parser, const Dictionary &descriptor,
+                        Font &font) {
+  // Both the simple- and composite-font paths route their descriptor through
+  // here, so this is the one place that sees every `/Ascent`.
+  if (descriptor.has_key("Ascent")) {
+    const Object ascent = parser.resolve_object_copy(descriptor["Ascent"]);
+    if (ascent.is_real()) {
+      font.descriptor_ascent = ascent.as_real() / 1000.0;
+    }
+  }
+  try {
+    if (descriptor.has_key("FontFile2") &&
+        descriptor["FontFile2"].is_reference()) {
+      std::string data =
+          parser.read_decoded_stream(descriptor["FontFile2"].as_reference());
+      font.embedded_font =
+          std::make_shared<font::sfnt::SfntFont>(std::move(data));
+    } else if (descriptor.has_key("FontFile3") &&
+               descriptor["FontFile3"].is_reference()) {
+      std::string data =
+          parser.read_decoded_stream(descriptor["FontFile3"].as_reference());
+      // The program may be a full SFNT (`/Subtype /OpenType`) or a bare CFF
+      // (`Type1C` / `CIDFontType0C`); dispatch on the magic.
+      if (font::sfnt::SfntFont::is_sfnt(data)) {
+        font.embedded_font =
+            std::make_shared<font::sfnt::SfntFont>(std::move(data));
+      } else {
+        font.embedded_font =
+            std::make_shared<font::cff::CffFont>(std::move(data));
+      }
+    } else if (descriptor.has_key("FontFile") &&
+               descriptor["FontFile"].is_reference()) {
+      // Type1 (`/FontFile`): translate the font to a CFF, then read it as a
+      // CffFont so the whole CFF path (re-encode / wrap / reverse map) applies.
+      const std::string data =
+          parser.read_decoded_stream(descriptor["FontFile"].as_reference());
+      const font::type1::Type1Font type1_font(data);
+      font.embedded_font =
+          std::make_shared<font::cff::CffFont>(font::type1::to_cff(type1_font));
+    }
+  } catch (const std::exception &e) {
+    ODR_WARNING(parser.logger(),
+                "pdf: failed to read embedded font: " << e.what());
+  }
+}
+
+/// Parse a simple font's `/FirstChar`, `/Widths` and `/FontDescriptor`
+/// `/MissingWidth` glyph metrics (ISO 32000-1 9.2.4).
+void parse_simple_font_widths(DocumentParser &parser,
+                              const Dictionary &dictionary, Font &font) {
+  if (dictionary.has_key("FirstChar")) {
+    const Object first = parser.resolve_object_copy(dictionary["FirstChar"]);
+    if (first.is_integer()) {
+      font.first_char = static_cast<int>(first.as_integer());
+    }
+  }
+  if (dictionary.has_key("Widths")) {
+    const Object widths = parser.resolve_object_copy(dictionary["Widths"]);
+    if (widths.is_array()) {
+      for (const Object &width : widths.as_array()) {
+        font.widths.push_back(width.is_real() ? width.as_real() : 0.0);
+      }
+    }
+  }
+  if (dictionary.has_key("FontDescriptor")) {
+    const Object descriptor =
+        parser.resolve_object_copy(dictionary["FontDescriptor"]);
+    if (descriptor.is_dictionary()) {
+      const Dictionary &descriptor_dictionary = descriptor.as_dictionary();
+      if (descriptor_dictionary.has_key("MissingWidth")) {
+        const Object missing =
+            parser.resolve_object_copy(descriptor_dictionary["MissingWidth"]);
+        if (missing.is_real()) {
+          font.missing_width = missing.as_real();
+        }
+      }
+      load_embedded_font(parser, descriptor_dictionary, font);
+    }
+  }
+}
+
+/// Resolve a substitute for a non-embedded simple font (`/FontFile*` absent or
+/// unreadable) from its `/BaseFont` name and `/FontDescriptor` hints. Leaves
+/// `font.substitute` unset when a font program is embedded (it renders its own
+/// glyphs) — so a font whose descriptor failed to load still gets a substitute.
+void resolve_font_substitute(DocumentParser &parser,
+                             const Dictionary &dictionary, Font &font) {
+  if (font.embedded_font != nullptr) {
+    return;
+  }
+
+  std::string base_font;
+  if (dictionary.get("BaseFont").is_name()) {
+    base_font = dictionary["BaseFont"].as_name();
+  }
+
+  std::uint32_t flags = 0;
+  std::int32_t font_weight = 0;
+  double italic_angle = 0;
+  if (dictionary.has_key("FontDescriptor")) {
+    const Object descriptor =
+        parser.resolve_object_copy(dictionary["FontDescriptor"]);
+    if (descriptor.is_dictionary()) {
+      const Dictionary &d = descriptor.as_dictionary();
+      if (const auto v =
+              parser.resolve_object_copy(d.get("Flags")).as_integer_opt()) {
+        flags = static_cast<std::uint32_t>(*v);
+      }
+      if (const auto v = parser.resolve_object_copy(d.get("FontWeight"))
+                             .as_integer_opt()) {
+        font_weight = static_cast<int>(*v);
+      }
+      const Object angle = parser.resolve_object_copy(d.get("ItalicAngle"));
+      if (angle.is_real()) {
+        italic_angle = angle.as_real();
+      }
+    }
+  }
+
+  font.substitute =
+      pdf::resolve_font_substitute(base_font, flags, font_weight, italic_angle);
+  // A substitute with standard-14 metrics can supply the baseline shift the
+  // HTML layer needs when the descriptor declared no `/Ascent`.
+  if (!font.descriptor_ascent && font.substitute->metrics) {
+    font.descriptor_ascent = afm_ascender(*font.substitute->metrics);
+  }
+}
+
+/// Parse a composite CIDFont's `/CIDToGIDMap` (ISO 32000-1 9.7.4.3): a stream
+/// of big-endian `uint16` GIDs indexed by CID, or the name `Identity`. Leaves
+/// `font.cid_to_gid` empty for `Identity` (so `glyph_for_code` uses `GID =
+/// CID`).
+void parse_cid_to_gid_map(DocumentParser &parser, const Object &map,
+                          Font &font) {
+  if (!map.is_reference()) {
+    return; // name `/Identity` (or absent): Identity mapping
+  }
+  try {
+    const std::string data = parser.read_decoded_stream(map.as_reference());
+    font.cid_to_gid.reserve(data.size() / 2);
+    for (std::size_t i = 0; i + 1 < data.size(); i += 2) {
+      font.cid_to_gid.push_back(static_cast<std::uint16_t>(
+          (static_cast<unsigned char>(data[i]) << 8) |
+          static_cast<unsigned char>(data[i + 1])));
+    }
+  } catch (const std::exception &e) {
+    ODR_WARNING(parser.logger(),
+                "pdf: failed to read /CIDToGIDMap: " << e.what());
+  }
+}
+
+/// Parse a composite (Type0) font: its `/Encoding` and the widths, embedded
+/// program and `/CIDSystemInfo` of its one descendant CIDFont.
+void parse_composite_font(DocumentParser &parser, const Dictionary &dictionary,
+                          Font &font) {
+  font.composite = true;
+
+  // A predefined CMap name drives `Font::to_unicode`; an embedded stream is
+  // parsed into a code -> CID CMap so `codes()` yields the right CIDs for a
+  // mixed-width encoding (ISO 32000-1 9.7.5.3).
+  if (dictionary.has_key("Encoding")) {
+    const Object encoding = parser.resolve_object_copy(dictionary["Encoding"]);
+    if (encoding.is_name()) {
+      font.cid_encoding_name = encoding.as_name();
+    } else if (dictionary["Encoding"].is_reference()) {
+      try {
+        const std::string stream =
+            parser.read_decoded_stream(dictionary["Encoding"].as_reference());
+        util::stream::ViewStream ss(stream);
+        CMapParser cmap_parser(ss, parser.logger());
+        font.cid_encoding = cmap_parser.parse_cmap();
+      } catch (const std::exception &e) {
+        ODR_WARNING(
+            parser.logger(),
+            "pdf: failed to read composite /Encoding CMap: " << e.what());
+      }
+    }
+  }
+
+  if (!dictionary.has_key("DescendantFonts")) {
+    return;
+  }
+  const Object descendants =
+      parser.resolve_object_copy(dictionary["DescendantFonts"]);
+  if (!descendants.is_array() || descendants.as_array().empty()) {
+    return;
+  }
+
+  const Object cid_font = parser.resolve_object_copy(descendants.as_array()[0]);
+  if (!cid_font.is_dictionary()) {
+    return;
+  }
+  const Dictionary &cid_font_dictionary = cid_font.as_dictionary();
+
+  if (cid_font_dictionary.has_key("DW")) {
+    const Object dw = parser.resolve_object_copy(cid_font_dictionary["DW"]);
+    if (dw.is_real()) {
+      font.cid_default_width = dw.as_real();
+    }
+  }
+  if (cid_font_dictionary.has_key("W")) {
+    const Object w = parser.resolve_object_copy(cid_font_dictionary["W"]);
+    if (w.is_array()) {
+      parse_cid_widths(w.as_array(), font);
+    }
+  }
+
+  // The embedded font and CID -> GID mapping live on the descendant CIDFont
+  // (the CIDFontType2 case; CIDFontType0/CFF is not yet read).
+  if (cid_font_dictionary.has_key("FontDescriptor")) {
+    const Object descriptor =
+        parser.resolve_object_copy(cid_font_dictionary["FontDescriptor"]);
+    if (descriptor.is_dictionary()) {
+      load_embedded_font(parser, descriptor.as_dictionary(), font);
+    }
+  }
+  if (cid_font_dictionary.has_key("CIDToGIDMap")) {
+    parse_cid_to_gid_map(parser, cid_font_dictionary["CIDToGIDMap"], font);
+  }
+
+  if (!cid_font_dictionary.has_key("CIDSystemInfo")) {
+    return;
+  }
+
+  const Object system_info =
+      parser.resolve_object_copy(cid_font_dictionary["CIDSystemInfo"]);
+  if (!system_info.is_dictionary()) {
+    return;
+  }
+  const Dictionary &system_info_dictionary = system_info.as_dictionary();
+  if (system_info_dictionary.get("Registry").is_string()) {
+    font.cid_registry = system_info_dictionary["Registry"].as_string();
+  }
+  if (system_info_dictionary.get("Ordering").is_string()) {
+    font.cid_ordering = system_info_dictionary["Ordering"].as_string();
+  }
+}
+
+Resources *parse_resources(State &state, const Object &object);
+
+/// Parse the Type3-specific parts of a font (ISO 32000-1 9.6.5): `/FontMatrix`,
+/// the `/CharProcs` streams and their `/Resources`. `/FirstChar`, `/Widths` and
+/// `/Encoding` are parsed by the caller, as for any simple font.
+void parse_type3_font(State &state, const Dictionary &dictionary, Font &font) {
+  DocumentParser &parser = state.parser();
+  Type3Data type3;
+
+  if (dictionary.has_key("FontMatrix")) {
+    type3.font_matrix = parse_matrix(parser, dictionary["FontMatrix"]);
+  }
+
+  if (dictionary.has_key("CharProcs")) {
+    const Object char_procs =
+        parser.resolve_object_copy(dictionary["CharProcs"]);
+    if (char_procs.is_dictionary()) {
+      for (const auto &[name, proc] : char_procs.as_dictionary()) {
+        if (!proc.is_reference()) {
+          continue;
+        }
+        try {
+          type3.char_procs.emplace(
+              name, parser.read_decoded_stream(proc.as_reference()));
+        } catch (const std::exception &e) {
+          ODR_WARNING(parser.logger(), "pdf: failed to read Type3 char proc '"
+                                           << name << "': " << e.what());
+        }
+      }
+    }
+  }
+
+  if (dictionary.has_key("Resources")) {
+    const Object resources =
+        parser.resolve_object_copy(dictionary["Resources"]);
+    if (resources.is_dictionary()) {
+      type3.resources = parse_resources(state, resources);
+    }
+  }
+
+  font.type3 = std::move(type3);
+}
+
+/// Parse a font dictionary onto `font` — everything but the identity and
+/// memoization, which only the indirect form has.
+void parse_font_dictionary(State &state, const Dictionary &dictionary,
+                           Font &font) {
+  DocumentParser &parser = state.parser();
+
+  font.object = Object(dictionary);
+
+  const bool is_type0 = dictionary.get("Subtype").is_name() &&
+                        dictionary["Subtype"].as_name() == "Type0";
+  const bool is_type3 = dictionary.get("Subtype").is_name() &&
+                        dictionary["Subtype"].as_name() == "Type3";
+
+  // `/ToUnicode` is a stream, hence always an indirect reference (ISO 32000-1
+  // 7.3.8); anything else (`null`, a name) carries no CMap.
+  if (const Object &to_unicode = dictionary.get("ToUnicode");
+      to_unicode.is_reference()) {
+    const std::string stream =
+        parser.read_decoded_stream(to_unicode.as_reference());
+    util::stream::ViewStream ss(stream);
+    CMapParser cmap_parser(ss, parser.logger());
+    font.cmap = cmap_parser.parse_cmap();
+  }
+
+  if (is_type0) {
+    // Composite (Type0) font: the `/Encoding` is a code -> CID CMap, not a
+    // simple-font glyph-name encoding, so it must not go through
+    // `parse_encoding`. Extraction relies on `/ToUnicode` (parsed above).
+    parse_composite_font(parser, dictionary, font);
+  } else {
+    parse_simple_font_widths(parser, dictionary, font);
+    if (dictionary.has_key("Encoding")) {
+      // Simple-font `/Encoding`: a base-encoding name, or a dictionary with
+      // `/BaseEncoding` + `/Differences`. The text-extraction fallback for
+      // fonts without a `ToUnicode` CMap. Type3 fonts map codes to their
+      // `/CharProcs` glyph names through the same `/Differences` mechanism.
+      font.encoding = parse_encoding(parser, dictionary["Encoding"]);
+    }
+    if (is_type3) {
+      // Type3 glyphs are drawn by their char procs, not substituted; the
+      // widths parsed above are in glyph space (scaled by `/FontMatrix`).
+      parse_type3_font(state, dictionary, font);
+    } else {
+      // Non-embedded simple fonts render in a substitute family with AFM
+      // widths.
+      resolve_font_substitute(parser, dictionary, font);
+    }
+  }
+}
+
+Font *parse_font(State &state, const ObjectReference &reference) {
+  // Shared fonts are parsed once; every page referencing the same font object
+  // resolves to the one element so the HTML writer inlines it a single time.
+  if (Font *cached = state.find_font(reference); cached != nullptr) {
+    return cached;
+  }
+
+  DocumentParser &parser = state.parser();
+
+  Font *font = state.document().create_element<Font>();
+  state.cache_font(reference, font);
+
+  IndirectObject object = parser.read_object(reference);
+  font->object_reference = reference;
+  parse_font_dictionary(state, object.object.as_dictionary(), *font);
+
+  return font;
+}
+
+/// A `/Font` resource entry (ISO 32000-1 7.8.3). Normally an indirect
+/// reference, so the element is shared; a direct font dictionary is legal too
+/// and is parsed in place, unshared. Null for anything else.
+Font *parse_font(State &state, const Object &object) {
+  if (object.is_reference()) {
+    return parse_font(state, object.as_reference());
+  }
+  if (!object.is_dictionary()) {
+    return nullptr;
+  }
+  Font *font = state.document().create_element<Font>();
+  parse_font_dictionary(state, object.as_dictionary(), *font);
+  return font;
+}
+
+Element *parse_page_or_pages(State &state, const ObjectReference &reference,
+                             Pages *parent, const PageAttributes &inherited);
+
+// parse_resources and parse_x_object are mutually recursive: a form XObject
+// carries its own /Resources, which may list further XObjects (possibly back to
+// an enclosing form). The parser's XObject cache breaks such cycles by handing
+// back the in-progress element, so the in-memory graph mirrors the file.
+Resources *parse_resources(State &state, const Object &object);
+
+/// A `ColorSpaceContext` whose `named` resolver looks a base/alternate space up
+/// in `resources`' (being-built) `/ColorSpace` table; a bare parser context
+/// (no `named` resolver) when `resources` is null.
+ColorSpaceContext make_color_space_context(DocumentParser &parser,
+                                           const Resources *resources);
+
+/// Read an integer image-dictionary entry (e.g. `/Width`), resolving an
+/// indirect reference, defaulting to `fallback`.
+std::int32_t image_int(DocumentParser &parser, const Dictionary &dictionary,
+                       const std::string &key, const std::int32_t fallback) {
+  return static_cast<std::int32_t>(
+      parser.resolve_object_copy(dictionary.get(key))
+          .as_integer_opt()
+          .value_or(fallback));
+}
+
+/// The `/Decode` array of an image dictionary as doubles ([] when absent).
+std::vector<double> image_decode(DocumentParser &parser,
+                                 const Dictionary &dictionary) {
+  return parser.resolve_object_copy(dictionary.get("Decode")).as_reals();
+}
+
+/// Bind the parser-backed `resolve`/`load_stream` hooks shared by every typed
+/// context (`ColorSpaceContext`, `FunctionContext`, `ShadingContext`): each
+/// dereferences an object and decodes a stream's bytes through `parser`.
+template <typename Context>
+void bind_parser_io(Context &context, DocumentParser &parser) {
+  context.resolve = [&parser](const Object &object) {
+    return parser.resolve_object_copy(object);
+  };
+  context.load_stream = [&parser](const Object &object) {
+    return object.is_reference()
+               ? parser.read_decoded_stream(object.as_reference())
+               : std::string{};
+  };
+}
+
+/// Resolve a `/SMask` or stencil `/Mask` sub-image into a base-sized alpha
+/// plane (ISO 32000-1 11.6.5.2 / 8.9.6.3). Empty when `mask` is not a stream
+/// reference or its codec is undecodable, leaving the base image opaque.
+std::vector<std::uint8_t> resolve_mask_alpha(DocumentParser &parser,
+                                             const Object &mask,
+                                             const std::int32_t base_width,
+                                             const std::int32_t base_height,
+                                             const bool stencil) {
+  if (!mask.is_reference()) {
+    return {};
+  }
+  const IndirectObject &object = parser.read_object(mask.as_reference());
+  if (!object.object.is_dictionary()) {
+    return {};
+  }
+  const Dictionary &dictionary = object.object.as_dictionary();
+  Object filter;
+  if (dictionary.has_key("Filter")) {
+    filter = parser.deep_resolve_object_copy(dictionary["Filter"]);
+  }
+  Object decode_parms;
+  if (dictionary.has_key("DecodeParms")) {
+    decode_parms = parser.deep_resolve_object_copy(dictionary["DecodeParms"]);
+  }
+  DecodeResult result =
+      decode(filter, decode_parms, parser.read_object_stream(object));
+  if (result.stopped_at_filter.has_value()) {
+    return {}; // an image codec we cannot decode (CCITT/JBIG2)
+  }
+  return decode_mask_alpha(
+      result.data, image_int(parser, dictionary, "Width", 0),
+      image_int(parser, dictionary, "Height", 0),
+      image_int(parser, dictionary, "BitsPerComponent", stencil ? 1 : 8),
+      image_decode(parser, dictionary), stencil, base_width, base_height);
+}
+
+/// The `/JBIG2Globals` stream a `JBIG2Decode` filter names (ISO 32000-1
+/// 7.4.7). One we cannot read leaves the bytes empty: the decoder then fails
+/// and the image is skipped, rather than the document.
+DecodeOptions jbig2_decode_options(DocumentParser &parser,
+                                   const Object &decode_parms) {
+  DecodeOptions options;
+  const auto take = [&](const Object &parms) {
+    const Object resolved = parser.resolve_object_copy(parms);
+    if (!resolved.is_dictionary()) {
+      return;
+    }
+    const Dictionary &dictionary = resolved.as_dictionary();
+    if (!dictionary.has_key("JBIG2Globals")) {
+      return;
+    }
+    const Object &globals = dictionary["JBIG2Globals"];
+    if (!globals.is_reference()) {
+      return;
+    }
+    try {
+      options.jbig2_globals =
+          parser.read_decoded_stream(globals.as_reference());
+    } catch (const std::exception &) {
+      options.jbig2_globals.clear();
+    }
+  };
+
+  const Object resolved = parser.resolve_object_copy(decode_parms);
+  if (resolved.is_array()) {
+    for (const Object &entry : resolved.as_array()) {
+      take(entry);
+    }
+  } else {
+    take(resolved);
+  }
+  return options;
+}
+
+/// Decode an `/ImageMask true` stencil onto `x_object` (ISO 32000-1 8.9.6.2).
+/// Only decoded, not coloured: the fill colour is known only at `Do` time. An
+/// undecodable codec leaves `stencil_mask` false, so `Do` skips it.
+void parse_stencil_mask(DocumentParser &parser, const Dictionary &dictionary,
+                        const IndirectObject &object, XObject &x_object) {
+  Object filter;
+  if (dictionary.has_key("Filter")) {
+    filter = parser.deep_resolve_object_copy(dictionary["Filter"]);
+  }
+  Object decode_parms;
+  if (dictionary.has_key("DecodeParms")) {
+    decode_parms = parser.deep_resolve_object_copy(dictionary["DecodeParms"]);
+  }
+  DecodeResult result =
+      decode(filter, decode_parms, parser.read_object_stream(object),
+             jbig2_decode_options(parser, dictionary.get("DecodeParms")));
+  if (result.stopped_at_filter.has_value()) {
+    return; // a CCITT fax stencil is not yet decodable
+  }
+  const std::int32_t width = image_int(parser, dictionary, "Width", 0);
+  const std::int32_t height = image_int(parser, dictionary, "Height", 0);
+  if (width <= 0 || height <= 0) {
+    return;
+  }
+  x_object.stencil_mask = true;
+  x_object.stencil_samples = std::move(result.data);
+  x_object.stencil_width = width;
+  x_object.stencil_height = height;
+  x_object.stencil_decode = image_decode(parser, dictionary);
+}
+
+/// Build the browser-ready bytes of an image XObject (ISO 32000-1 8.9): a JPEG
+/// passes through, any other decodable raster is assembled through its colour
+/// space and re-encoded as PNG (RGBA when masked). An undecodable codec or
+/// colour space leaves the bytes empty, so `Do` skips the image. Transparency
+/// on a JPEG base is ignored — compositing it would mean decoding the JPEG.
+/// `resources` resolves a named `/CS…` colour space.
+void parse_image_data(DocumentParser &parser, const Dictionary &dictionary,
+                      const IndirectObject &object, XObject &x_object,
+                      const Resources *resources) {
+  Object filter;
+  if (dictionary.has_key("Filter")) {
+    filter = parser.deep_resolve_object_copy(dictionary["Filter"]);
+  }
+  Object decode_parms;
+  if (dictionary.has_key("DecodeParms")) {
+    decode_parms = parser.deep_resolve_object_copy(dictionary["DecodeParms"]);
+  }
+
+  // Resolve the raster parameters (a JPEG pass-through ignores them). The
+  // colour space resolves device spaces, inline Indexed/ICCBased arrays, and —
+  // via `resources` — a bare `/CS…` name into the enclosing `/ColorSpace`
+  // table.
+  std::shared_ptr<ColorSpaceDef> color_space;
+  if (dictionary.has_value("ColorSpace")) {
+    ColorSpaceContext context = make_color_space_context(parser, resources);
+    color_space = parse_color_space(dictionary.get("ColorSpace"), context);
+  }
+  const std::int32_t width = image_int(parser, dictionary, "Width", 0);
+  const std::int32_t height = image_int(parser, dictionary, "Height", 0);
+  const std::int32_t bits_per_component =
+      image_int(parser, dictionary, "BitsPerComponent", 8);
+  const std::vector<double> decode_array = image_decode(parser, dictionary);
+
+  // Transparency (8.9.6 / 11.6.5.2): a `/SMask` (alpha) takes precedence over a
+  // `/Mask`, which is either a stencil sub-image (a reference) or a colour-key
+  // array. Each resolves to a base-sized alpha plane or a colour-key range,
+  // which `encode_image` composites into an RGBA PNG on the raster path.
+  std::vector<std::uint8_t> alpha;
+  std::vector<double> color_key;
+  if (dictionary.has_value("SMask")) {
+    alpha = resolve_mask_alpha(parser, dictionary["SMask"], width, height,
+                               /*stencil=*/false);
+  }
+  if (alpha.empty() && dictionary.has_value("Mask")) {
+    const Object mask = parser.resolve_object_copy(dictionary["Mask"]);
+    if (mask.is_array()) {
+      color_key = mask.as_reals();
+    } else if (dictionary["Mask"].is_reference()) {
+      alpha = resolve_mask_alpha(parser, dictionary["Mask"], width, height,
+                                 /*stencil=*/true);
+    }
+  }
+
+  // A JPX codestream may carry its own opacity; `/SMaskInData` says whether it
+  // counts (8.9.5.4).
+  const std::int32_t smask_in_data =
+      image_int(parser, dictionary, "SMaskInData", 0);
+
+  if (std::optional<EncodedImage> encoded = encode_image(
+          parser.read_object_stream(object), filter, decode_parms, width,
+          height, bits_per_component, color_space.get(), decode_array, alpha,
+          color_key, smask_in_data,
+          jbig2_decode_options(parser, dictionary.get("DecodeParms")))) {
+    x_object.image_data = std::move(encoded->data);
+    x_object.image_mime = std::move(encoded->mime);
+  }
+}
+
+XObject *parse_x_object(State &state, const ObjectReference &reference,
+                        const Resources *resources) {
+  DocumentParser &parser = state.parser();
+  Document &document = state.document();
+
+  // Shared XObjects are parsed once; a cyclic form reference resolves to the
+  // existing (possibly still-being-built) element instead of recursing.
+  if (XObject *cached = state.find_x_object(reference); cached != nullptr) {
+    return cached;
+  }
+
+  auto *x_object = document.create_element<XObject>();
+  // Register before parsing /Resources so a cycle back to this form resolves
+  // here rather than recursing forever.
+  state.cache_x_object(reference, x_object);
+
+  IndirectObject object = parser.read_object(reference);
+  const Dictionary &dictionary = object.object.as_dictionary();
+
+  x_object->object_reference = reference;
+  x_object->object = Object(dictionary);
+
+  const std::string subtype = dictionary.get("Subtype").is_name()
+                                  ? dictionary["Subtype"].as_name()
+                                  : "";
+  if (subtype == "Image") {
+    x_object->subtype = XObject::Subtype::image;
+    // An `/ImageMask true` stencil is painted in the current fill colour (known
+    // only at `Do` time), so its bitmap is stashed for the page extractor to
+    // recolour; everything else is encoded to JPEG/PNG bytes here (with any
+    // `/SMask`/`/Mask` transparency), or skipped.
+    const bool image_mask =
+        dictionary.get("ImageMask").as_bool_opt().value_or(false);
+    if (image_mask) {
+      parse_stencil_mask(parser, dictionary, object, *x_object);
+    } else {
+      parse_image_data(parser, dictionary, object, *x_object, resources);
+    }
+    return x_object;
+  }
+  if (subtype != "Form") {
+    // Unknown subtype: keep the element but leave it inexecutable.
+    return x_object;
+  }
+
+  x_object->subtype = XObject::Subtype::form;
+  if (dictionary.has_value("Matrix")) {
+    x_object->matrix = parse_matrix(parser, dictionary["Matrix"]);
+  }
+  if (dictionary.has_value("BBox")) {
+    const Array box = parser.resolve_object_copy(dictionary["BBox"]).as_array();
+    if (box.size() == 4) {
+      x_object->bbox =
+          std::array<double, 4>{box[0].as_real(), box[1].as_real(),
+                                box[2].as_real(), box[3].as_real()};
+    }
+  }
+  // A transparency group (`/Group` with `/S /Transparency`): the extractor
+  // applies an active soft mask / constant alpha to the group as a unit.
+  if (dictionary.has_value("Group")) {
+    const Object group = parser.resolve_object_copy(dictionary["Group"]);
+    if (group.is_dictionary()) {
+      const Object subtype =
+          parser.resolve_object_copy(group.as_dictionary().get("S"));
+      x_object->transparency_group =
+          subtype.is_name() && subtype.as_name() == "Transparency";
+    }
+  }
+  // Read the content eagerly so text extraction needs no parser handle.
+  x_object->content = parser.read_decoded_stream(object);
+
+  if (dictionary.has_key("Resources")) {
+    x_object->resources = parse_resources(state, dictionary["Resources"]);
+  }
+
+  return x_object;
+}
+
+/// An `/XObject` resource entry (ISO 32000-1 8.8). An XObject is a stream and
+/// streams are always indirect (7.3.8), so a direct value carries no content:
+/// keep its dictionary inspectable but leave the element inexecutable rather
+/// than failing the document. Null for anything but a reference or dictionary.
+XObject *parse_x_object(State &state, const Object &object,
+                        const Resources *resources) {
+  if (object.is_reference()) {
+    return parse_x_object(state, object.as_reference(), resources);
+  }
+  if (!object.is_dictionary()) {
+    return nullptr;
+  }
+  auto *x_object = state.document().create_element<XObject>();
+  x_object->object = object;
+  return x_object;
+}
+
+/// A `ColorSpaceContext` over the parser, resolving a base/alternate space
+/// named by name against the (being-built) `/ColorSpace` table of `resources`.
+ColorSpaceContext make_color_space_context(DocumentParser &parser,
+                                           const Resources *resources) {
+  ColorSpaceContext context;
+  bind_parser_io(context, parser);
+  if (resources != nullptr) {
+    context.named =
+        [resources](const std::string &name) -> std::shared_ptr<ColorSpaceDef> {
+      const auto it = resources->color_space.find(name);
+      return it != resources->color_space.end() ? it->second : nullptr;
+    };
+  }
+  return context;
+}
+
+/// Parse a `/Shading` dictionary into a resolved `Shading` (its tint function
+/// sampled into colour stops). `resources` supplies named colour spaces.
+std::shared_ptr<Shading> parse_shading_resource(State &state,
+                                                const Object &object,
+                                                const Resources *resources) {
+  DocumentParser &parser = state.parser();
+  ShadingContext context;
+  bind_parser_io(context, parser);
+  return parse_shading(object, context,
+                       make_color_space_context(parser, resources));
+}
+
+/// Parse a `/Pattern` entry. A shading pattern (`/PatternType 2`) resolves its
+/// `/Shading`; a tiling pattern (`/PatternType 1`) is a stream whose content,
+/// `/Resources`, `/BBox`, `/XStep`/`/YStep` and `/PaintType` describe the tile.
+/// `/Matrix` is taken either way.
+Pattern *parse_pattern(State &state, const ObjectReference &reference,
+                       const Resources *resources) {
+  DocumentParser &parser = state.parser();
+  Document &document = state.document();
+
+  // Shared patterns are parsed once; a cycle through a tiling pattern's own
+  // `/Resources` resolves to the existing element instead of recursing.
+  if (Pattern *cached = state.find_pattern(reference); cached != nullptr) {
+    return cached;
+  }
+
+  auto *pattern = document.create_element<Pattern>();
+  // Register before parsing `/Resources` so a cycle back here resolves to this
+  // element rather than recursing forever.
+  state.cache_pattern(reference, pattern);
+
+  IndirectObject object = parser.read_object(reference);
+  if (!object.object.is_dictionary()) {
+    return pattern;
+  }
+  const Dictionary &dictionary = object.object.as_dictionary();
+  pattern->object_reference = reference;
+  pattern->object = Object(dictionary);
+
+  if (dictionary.has_value("Matrix")) {
+    pattern->matrix = parse_matrix(parser, dictionary["Matrix"]);
+  }
+  const auto pattern_type = static_cast<std::int32_t>(
+      parser.resolve_object_copy(dictionary.get("PatternType"))
+          .as_integer_opt()
+          .value_or(0));
+  if (pattern_type == 2) {
+    pattern->type = Pattern::Type::shading;
+    pattern->shading =
+        parse_shading_resource(state, dictionary.get("Shading"), resources);
+  } else if (pattern_type == 1) {
+    pattern->type = Pattern::Type::tiling;
+    pattern->paint_type = static_cast<std::int32_t>(
+        parser.resolve_object_copy(dictionary.get("PaintType"))
+            .as_integer_opt()
+            .value_or(1));
+    pattern->x_step = parser.resolve_object_copy(dictionary.get("XStep"))
+                          .as_real_opt()
+                          .value_or(0);
+    pattern->y_step = parser.resolve_object_copy(dictionary.get("YStep"))
+                          .as_real_opt()
+                          .value_or(0);
+    if (dictionary.has_value("BBox")) {
+      const Array box =
+          parser.resolve_object_copy(dictionary["BBox"]).as_array();
+      if (box.size() == 4) {
+        pattern->bbox = {box[0].as_real(), box[1].as_real(), box[2].as_real(),
+                         box[3].as_real()};
+      }
+    }
+    if (object.has_stream) {
+      pattern->content = parser.read_decoded_stream(object);
+    }
+    if (dictionary.has_value("Resources")) {
+      pattern->resources = parse_resources(state, dictionary["Resources"]);
+    }
+  }
+  return pattern;
+}
+
+/// Resolve an `/ExtGState` `/SMask` dictionary into a `SoftMaskDef` (ISO
+/// 32000-1 11.6.5.2). Null when `/G` is missing or not a form, which `gs` reads
+/// as "no mask". `/SMask /None` never reaches here — it is not a dictionary.
+std::shared_ptr<SoftMaskDef> parse_soft_mask(State &state,
+                                             const Dictionary &dictionary) {
+  DocumentParser &parser = state.parser();
+  if (!dictionary.has_value("G") || !dictionary["G"].is_reference()) {
+    return nullptr;
+  }
+  // The `/G` group is a form XObject carrying its own `/Resources`; any image
+  // inside it resolves its colour space against that, so no enclosing table.
+  XObject *group =
+      parse_x_object(state, dictionary["G"].as_reference(), nullptr);
+  if (group == nullptr || group->subtype != XObject::Subtype::form) {
+    return nullptr;
+  }
+  auto def = std::make_shared<SoftMaskDef>();
+  def->group = group;
+  const Object s = parser.resolve_object_copy(dictionary.get("S"));
+  def->type = s.is_name() && s.as_name() == "Alpha"
+                  ? SoftMaskDef::Type::alpha
+                  : SoftMaskDef::Type::luminosity;
+  if (dictionary.has_value("BC")) {
+    def->backdrop = parser.resolve_object_copy(dictionary["BC"]).as_reals();
+  }
+  return def;
+}
+
+Resources *parse_resources(State &state, const Object &object) {
+  DocumentParser &parser = state.parser();
+  Document &document = state.document();
+
+  auto *resources = document.create_element<Resources>();
+
+  const Dictionary dictionary =
+      parser.resolve_object_copy(object).as_dictionary();
+
+  resources->object = Object(dictionary);
+
+  if (dictionary.has_value("Font")) {
+    const Dictionary font_table =
+        parser.resolve_object_copy(dictionary["Font"]).as_dictionary();
+    for (const auto &[key, value] : font_table) {
+      if (Font *font = parse_font(state, value); font != nullptr) {
+        resources->font[key] = font;
+      }
+    }
+  }
+
+  // `/ColorSpace` is parsed before `/XObject`, `/Shading` and `/Pattern` so a
+  // named colour space any of them reference (an image's `/ColorSpace /CS…`, a
+  // shading's base space) is already in `resources->color_space`.
+  if (dictionary.has_value("ColorSpace")) {
+    const Dictionary color_space_table =
+        parser.resolve_object_copy(dictionary["ColorSpace"]).as_dictionary();
+    ColorSpaceContext context;
+    bind_parser_io(context, parser);
+    // A base/alternate space may be named (referencing another `/ColorSpace`
+    // entry); resolve it lazily from the same table, caching the result.
+    context.named =
+        [&](const std::string &name) -> std::shared_ptr<ColorSpaceDef> {
+      if (const auto it = resources->color_space.find(name);
+          it != resources->color_space.end()) {
+        return it->second;
+      }
+      if (color_space_table.has_value(name)) {
+        auto def = parse_color_space(color_space_table.get(name), context);
+        resources->color_space[name] = def;
+        return def;
+      }
+      return nullptr;
+    };
+    for (const auto &[key, value] : color_space_table) {
+      if (resources->color_space.find(key) == resources->color_space.end()) {
+        resources->color_space[key] = parse_color_space(value, context);
+      }
+    }
+  }
+
+  if (dictionary.has_value("XObject")) {
+    const Dictionary x_object_table =
+        parser.resolve_object_copy(dictionary["XObject"]).as_dictionary();
+    for (const auto &[key, value] : x_object_table) {
+      if (XObject *x_object = parse_x_object(state, value, resources);
+          x_object != nullptr) {
+        resources->x_object[key] = x_object;
+      }
+    }
+  }
+
+  if (dictionary.has_value("Shading")) {
+    const Dictionary shading_table =
+        parser.resolve_object_copy(dictionary["Shading"]).as_dictionary();
+    for (const auto &[key, value] : shading_table) {
+      if (auto shading = parse_shading_resource(state, value, resources)) {
+        resources->shading[key] = std::move(shading);
+      }
+    }
+  }
+
+  if (dictionary.has_value("Pattern")) {
+    const Dictionary pattern_table =
+        parser.resolve_object_copy(dictionary["Pattern"]).as_dictionary();
+    for (const auto &[key, value] : pattern_table) {
+      if (value.is_reference()) {
+        resources->pattern[key] =
+            parse_pattern(state, value.as_reference(), resources);
+      }
+    }
+  }
+
+  if (dictionary.has_value("ExtGState")) {
+    // Named graphics-state parameter dictionaries for `gs`; resolved eagerly
+    // (like `/Properties`) so extraction reads `ca`/`CA`/`/BM` without a parser
+    // handle.
+    const Dictionary ext_g_state_table =
+        parser.resolve_object_copy(dictionary["ExtGState"]).as_dictionary();
+    for (const auto &[key, value] : ext_g_state_table) {
+      Object resolved = parser.resolve_object_copy(value);
+      // Resolve a `/SMask` transparency group eagerly (its `/G` form XObject),
+      // so the extractor renders the mask without a parser handle. `/None` (a
+      // name) and other non-dictionaries carry no mask.
+      if (resolved.is_dictionary() &&
+          resolved.as_dictionary().has_value("SMask")) {
+        const Object smask =
+            parser.resolve_object_copy(resolved.as_dictionary()["SMask"]);
+        if (smask.is_dictionary()) {
+          if (auto def = parse_soft_mask(state, smask.as_dictionary())) {
+            resources->ext_g_state_soft_mask[key] = std::move(def);
+          }
+        }
+      }
+      resources->ext_g_state[key] = std::move(resolved);
+    }
+  }
+
+  if (dictionary.has_key("Properties") && !dictionary["Properties"].is_null()) {
+    // Named property lists for `BDC`; resolved eagerly so text extraction can
+    // recover `/ActualText` without a parser handle (cf. form XObjects).
+    const Dictionary property_table =
+        parser.resolve_object_copy(dictionary["Properties"]).as_dictionary();
+    for (const auto &[key, value] : property_table) {
+      resources->properties[key] = parser.resolve_object_copy(value);
+    }
+  }
+
+  return resources;
+}
+
+/// 12.5.5: fit the appearance's `/Matrix`-transformed `/BBox` onto `/Rect`. A
+/// degenerate box or rect yields the identity.
+util::math::Transform2D
+fit_appearance_to_rect(const std::array<double, 4> &bbox,
+                       const util::math::Transform2D &matrix,
+                       const std::vector<double> &rect) {
+  if (rect.size() < 4) {
+    return {};
+  }
+  const std::array<std::array<double, 2>, 4> corners{
+      matrix.apply(bbox[0], bbox[1]), matrix.apply(bbox[2], bbox[1]),
+      matrix.apply(bbox[2], bbox[3]), matrix.apply(bbox[0], bbox[3])};
+  double x_min = corners[0][0];
+  double x_max = corners[0][0];
+  double y_min = corners[0][1];
+  double y_max = corners[0][1];
+  for (const std::array<double, 2> &corner : corners) {
+    x_min = std::min(x_min, corner[0]);
+    x_max = std::max(x_max, corner[0]);
+    y_min = std::min(y_min, corner[1]);
+    y_max = std::max(y_max, corner[1]);
+  }
+
+  const double rect_x0 = std::min(rect[0], rect[2]);
+  const double rect_y0 = std::min(rect[1], rect[3]);
+  const double rect_width = std::abs(rect[2] - rect[0]);
+  const double rect_height = std::abs(rect[3] - rect[1]);
+  const double box_width = x_max - x_min;
+  const double box_height = y_max - y_min;
+  const double sx = box_width > 0 ? rect_width / box_width : 1;
+  const double sy = box_height > 0 ? rect_height / box_height : 1;
+
+  return {sx, 0, 0, sy, rect_x0 - sx * x_min, rect_y0 - sy * y_min};
+}
+
+/// 12.5.5: `/AP /N` is either the form itself or a dictionary of states that
+/// `/AS` selects (a check box's `/Off` and `/Yes`).
+void parse_annotation_appearance(State &state, const Dictionary &dictionary,
+                                 Annotation &annotation) {
+  DocumentParser &parser = state.parser();
+
+  // A popup paints only while its parent is open, a viewer state we do not
+  // have (12.5.6.14).
+  if (parser.resolve_object_copy(dictionary.get("Subtype")).as_name_opt() ==
+      "Popup") {
+    return;
+  }
+  // `/F` (12.5.3): Hidden (bit 2) and NoView (bit 6) keep it off the page.
+  if (dictionary.has_key("F")) {
+    const Object flags = parser.resolve_object_copy(dictionary["F"]);
+    if (flags.is_integer() && (flags.as_integer() & 0x22) != 0) {
+      return;
+    }
+  }
+  if (!dictionary.has_key("AP")) {
+    return;
+  }
+  const Object appearances = parser.resolve_object_copy(dictionary["AP"]);
+  if (!appearances.is_dictionary() ||
+      !appearances.as_dictionary().has_key("N")) {
+    return;
+  }
+
+  Object normal = appearances.as_dictionary()["N"];
+  const Object resolved = parser.resolve_object_copy(normal);
+  if (!resolved.is_dictionary()) {
+    return;
+  }
+  // A stream carries `/BBox`; anything else is the state sub-dictionary.
+  if (!resolved.as_dictionary().has_key("BBox")) {
+    const Object as = parser.resolve_object_copy(dictionary.get("AS"));
+    if (!as.is_name() || !resolved.as_dictionary().has_key(as.as_name())) {
+      return; // no state in force names an appearance
+    }
+    normal = resolved.as_dictionary()[as.as_name()];
+  }
+
+  XObject *appearance = parse_x_object(state, normal, nullptr);
+  if (appearance == nullptr || appearance->subtype != XObject::Subtype::form ||
+      !appearance->bbox.has_value()) {
+    return;
+  }
+  // Without a `/Rect` there is nowhere to put it (12.5.2 requires one).
+  // `/Rect` corners are commonly indirect, and one resolve reaches only the
+  // array.
+  Object rect = parser.resolve_object_copy(dictionary.get("Rect"));
+  parser.deep_resolve_object(rect);
+  if (!rect.is_array()) {
+    return;
+  }
+  std::vector<double> corners;
+  for (const Object &corner : rect.as_array()) {
+    const std::optional<Real> value = corner.as_real_opt();
+    if (!value.has_value()) {
+      return;
+    }
+    corners.push_back(*value);
+  }
+
+  annotation.appearance = appearance;
+  annotation.appearance_transform =
+      fit_appearance_to_rect(*appearance->bbox, appearance->matrix, corners);
+  if (const std::optional<Real> alpha =
+          parser.resolve_object_copy(dictionary.get("CA")).as_real_opt()) {
+    annotation.appearance_alpha = std::clamp(*alpha, 0.0, 1.0);
+  }
+}
+
+Annotation *parse_annotation(State &state, const Dictionary &dictionary) {
+  auto *annotation = state.document().create_element<Annotation>();
+  annotation->object = Object(dictionary);
+  parse_annotation_appearance(state, dictionary, *annotation);
+  return annotation;
+}
+
+Annotation *parse_annotation(State &state, const ObjectReference &reference) {
+  IndirectObject object = state.parser().read_object(reference);
+  Annotation *annotation =
+      parse_annotation(state, object.object.as_dictionary());
+  annotation->object_reference = reference;
+  return annotation;
+}
+
+Page *parse_page(State &state, const ObjectReference &reference, Pages *parent,
+                 PageAttributes attributes) {
+  DocumentParser &parser = state.parser();
+  Document &document = state.document();
+
+  Page *page = document.create_element<Page>();
+
+  IndirectObject object = parser.read_object(reference);
+  const Dictionary &dictionary = object.object.as_dictionary();
+
+  page->object_reference = reference;
+  page->object = Object(dictionary);
+  page->parent = parent;
+
+  // the page overlays its own inheritable entries, then the accumulated
+  // attributes are resolved into the page with Table-30 defaults (7.7.3.4)
+  attributes.overlay(dictionary);
+  const Object resources = attributes.resolve_into(*page, parser, reference);
+  page->resources = parse_resources(state, resources);
+
+  // `/Contents` is optional, and is one stream or an array of them (7.7.3.3).
+  // Resolve first, so a reference *to an array* expands rather than being
+  // mistaken for a single stream.
+  if (dictionary.has_key("Contents")) {
+    const Object &contents = dictionary["Contents"];
+    const Object resolved_contents = parser.resolve_object_copy(contents);
+    if (resolved_contents.is_array()) {
+      for (const Object &e : resolved_contents.as_array()) {
+        page->contents_reference.push_back(e.as_reference());
+      }
+    } else if (contents.is_reference()) {
+      page->contents_reference = {contents.as_reference()};
+    }
+  }
+
+  if (dictionary.has_key("Annots")) {
+    // TODO why rvalue not working?
+    const Array annotations =
+        parser.resolve_object_copy(dictionary["Annots"]).as_array();
+    for (const Object &annotation : annotations) {
+      // entries are usually indirect references, but inline annotation
+      // dictionaries are equally valid (12.5.2)
+      if (annotation.is_reference()) {
+        page->annotations.push_back(
+            parse_annotation(state, annotation.as_reference()));
+      } else if (annotation.is_dictionary()) {
+        page->annotations.push_back(
+            parse_annotation(state, annotation.as_dictionary()));
+      }
+    }
+  }
+
+  return page;
+}
+
+Pages *parse_pages(State &state, const ObjectReference &reference,
+                   PageAttributes attributes) {
+  const PagesScope scope(state, reference);
+  if (!scope.entered()) {
+    throw std::runtime_error("cyclic PDF page tree at " +
+                             reference.to_string());
+  }
+
+  DocumentParser &parser = state.parser();
+  Document &document = state.document();
+
+  auto *pages = document.create_element<Pages>();
+
+  IndirectObject object = parser.read_object(reference);
+  const Dictionary &dictionary = object.object.as_dictionary();
+
+  pages->object_reference = reference;
+  pages->object = Object(dictionary);
+  pages->count = dictionary["Count"].as_integer();
+
+  // this node overlays its own inheritable attributes before recursing
+  attributes.overlay(dictionary);
+
+  for (const Object &kid : dictionary["Kids"].as_array()) {
+    pages->kids.push_back(
+        parse_page_or_pages(state, kid.as_reference(), pages, attributes));
+  }
+
+  return pages;
+}
+
+Element *parse_page_or_pages(State &state, const ObjectReference &reference,
+                             Pages *parent, const PageAttributes &inherited) {
+  DocumentParser &parser = state.parser();
+
+  // TODO we are parsing twice
+  IndirectObject object = parser.read_object(reference);
+  const Dictionary &dictionary = object.object.as_dictionary();
+  const std::string &type = dictionary["Type"].as_string();
+
+  if (type == "Pages") {
+    return parse_pages(state, reference, inherited);
+  }
+  if (type == "Page") {
+    return parse_page(state, reference, parent, inherited);
+  }
+
+  throw std::runtime_error("unknown element");
+}
+
+Catalog *parse_catalog(State &state, const ObjectReference &reference) {
+  DocumentParser &parser = state.parser();
+  Document &document = state.document();
+
+  auto *catalog = document.create_element<Catalog>();
+
+  IndirectObject object = parser.read_object(reference);
+  const Dictionary &dictionary = object.object.as_dictionary();
+  const ObjectReference &pages_reference = dictionary["Pages"].as_reference();
+
+  catalog->object_reference = reference;
+  catalog->object = Object(dictionary);
+  catalog->pages = parse_pages(state, pages_reference, {});
+
+  return catalog;
+}
+
+std::unique_ptr<Document> parse_document_impl(DocumentParser &parser,
+                                              const Dictionary &trailer) {
+  auto document = std::make_unique<Document>();
+
+  State state(parser, *document);
+
+  document->catalog = parse_catalog(state, trailer["Root"].as_reference());
+
+  return document;
+}
+
+} // namespace
+
+DocumentParser::DocumentParser(std::unique_ptr<std::istream> in,
+                               std::optional<Decryptor> decryptor,
+                               const Logger &logger)
+    : m_stream(std::move(in)), m_parser(*m_stream), m_logger{logger} {
+  try {
+    auto [xref, trailer] = read_trailer_chain();
+    m_xref = std::move(xref);
+    m_trailer = std::move(trailer);
+  } catch (const std::exception &e) {
+    ODR_WARNING(m_logger, "pdf: cross-reference parsing failed ("
+                              << e.what() << "), scanning the file to recover");
+    recover_xref();
+  }
+
+  if (m_trailer.has_key("Encrypt")) {
+    // Build an `Authenticator` from the trailer `/Encrypt` and `/ID`
+    // (ISO 32000-1 7.6).
+
+    // The `/Encrypt` dictionary's own strings are never encrypted (7.6.2), and
+    // need no self-skip guard: resolving it here, before any decryptor exists,
+    // caches the raw strings that every later lookup then serves.
+    Object encrypt = m_trailer["Encrypt"];
+    resolve_object(encrypt);
+    if (!encrypt.is_dictionary()) {
+      throw std::runtime_error("pdf: /Encrypt is not a dictionary");
+    }
+
+    // The trailer /ID[0] feeds the R 2-4 key derivation (raw bytes).
+    std::string id0;
+    if (m_trailer.get("ID").is_array()) {
+      const Array &id = m_trailer["ID"].as_array();
+      if (id.size() > 0 && id[0].is_string()) {
+        id0 = id[0].as_string();
+      }
+    }
+
+    // Set only now: `read_object` throws on an encrypted-but-unauthenticated
+    // read, and the resolution above runs before any decryptor exists. This
+    // records that the file *declares* encryption, so an unsupported handler
+    // still reports as encrypted.
+    m_is_encrypted = true;
+    m_authenticator = Authenticator::create(encrypt.as_dictionary(), id0);
+  }
+
+  // Install the decryptor only after read_trailer_chain(): cross-reference
+  // streams are read during that walk and must stay un-decrypted (7.5.8.2).
+  m_decryptor = std::move(decryptor);
+}
+
+std::istream &DocumentParser::in() { return m_parser.in(); }
+
+FileParser &DocumentParser::parser() { return m_parser; }
+
+const Logger &DocumentParser::logger() const { return m_logger; }
+
+const Xref &DocumentParser::xref() const { return m_xref; }
+
+const Dictionary &DocumentParser::trailer() const { return m_trailer; }
+
+bool DocumentParser::is_encrypted() const { return m_is_encrypted; }
+
+bool DocumentParser::is_authenticated() const {
+  return m_is_encrypted && m_decryptor.has_value();
+}
+
+const std::optional<Authenticator> &DocumentParser::authenticator() const {
+  return m_authenticator;
+}
+
+const std::optional<Decryptor> &DocumentParser::decryptor() const {
+  return m_decryptor;
+}
+
+bool DocumentParser::authenticate(const std::string &password) {
+  if (m_decryptor.has_value()) {
+    throw std::runtime_error("pdf: document is already authenticated");
+  }
+  if (!m_authenticator.has_value()) {
+    throw std::runtime_error("pdf: document is not encrypted");
+  }
+  m_decryptor = m_authenticator->authenticate(password);
+  return m_decryptor.has_value();
+}
+
+const IndirectObject &
+DocumentParser::read_object(const ObjectReference &reference) {
+  if (const auto it = m_objects.find(reference); it != std::end(m_objects)) {
+    return it->second;
+  }
+
+  IndirectObject object;
+  object.reference = reference;
+
+  const auto entry_it = m_xref.table.find(reference);
+  if (entry_it == std::end(m_xref.table)) {
+    ODR_WARNING(m_logger, "pdf: object " << reference
+                                         << " not in cross-reference table, "
+                                            "treating as null");
+  } else if (const Xref::Entry &entry = entry_it->second; entry.is_used()) {
+    in().seekg(entry.as_used().position);
+    object = parser().read_indirect_object();
+    // Decrypt string leaves (7.6.2). The /Encrypt dictionary needs no special
+    // case here: it is read and cached during construction before the
+    // decryptor is installed, so its un-decrypted /O,/U,… strings are served
+    // from the cache and never reach this path.
+    if (is_encrypted() && !is_authenticated()) {
+      throw UnauthenticatedReadError();
+    }
+    if (m_decryptor.has_value()) {
+      m_decryptor->decrypt_strings(object.object, object.reference);
+    }
+  } else if (entry.is_compressed()) {
+    const auto &[stream_id, index] = entry.as_compressed();
+    const ObjectStream &members =
+        load_object_stream(ObjectReference(stream_id, 0));
+    if (index >= members.size()) {
+      throw std::runtime_error("object stream member index out of range");
+    }
+    if (members[index].id != reference.id) {
+      ODR_WARNING(m_logger, "pdf: object stream "
+                                << stream_id << " member " << index
+                                << " has id " << members[index].id
+                                << ", expected " << reference.id);
+    }
+    object.object = members[index].object;
+  } else {
+    ODR_WARNING(m_logger, "pdf: reference " << reference
+                                            << " to freed object, treating "
+                                               "as null");
+  }
+
+  return m_objects.emplace(reference, std::move(object)).first->second;
+}
+
+const ObjectStream &
+DocumentParser::load_object_stream(const ObjectReference &reference) {
+  if (const auto it = m_object_streams.find(reference);
+      it != std::end(m_object_streams)) {
+    return it->second;
+  }
+
+  const ObjectStreamScope scope(*this, reference);
+  if (!scope.entered()) {
+    throw std::runtime_error("cyclic object stream reference " +
+                             reference.to_string());
+  }
+
+  const IndirectObject &object = read_object(reference);
+  if (!object.has_stream) {
+    throw std::runtime_error("object stream " + reference.to_string() +
+                             " has no stream data");
+  }
+  const Dictionary &dictionary = object.object.as_dictionary();
+
+  const std::string data = read_decoded_stream(object);
+  const std::uint32_t n = resolve_object_copy(dictionary["N"]).as_integer();
+  const std::uint32_t first =
+      resolve_object_copy(dictionary["First"]).as_integer();
+
+  util::stream::ViewStream in(data);
+  return m_object_streams
+      .emplace(reference, FileParser(in).read_object_stream(n, first))
+      .first->second;
+}
+
+bool DocumentParser::enter_object_stream(const ObjectReference &reference) {
+  return m_active_object_streams.insert(reference).second;
+}
+
+void DocumentParser::leave_object_stream(const ObjectReference &reference) {
+  m_active_object_streams.erase(reference);
+}
+
+DocumentParser::ObjectStreamScope::ObjectStreamScope(
+    DocumentParser &parser, const ObjectReference &reference)
+    : m_parser{&parser}, m_reference{reference},
+      m_entered{parser.enter_object_stream(reference)} {}
+
+DocumentParser::ObjectStreamScope::~ObjectStreamScope() {
+  if (m_entered) {
+    m_parser->leave_object_stream(m_reference);
+  }
+}
+
+std::string
+DocumentParser::read_object_stream(const ObjectReference &reference) {
+  return read_object_stream(read_object(reference));
+}
+
+std::string DocumentParser::read_object_stream(const IndirectObject &object) {
+  Object length = object.object.as_dictionary().get("Length");
+  resolve_object(length);
+
+  // a stream object always carries a stream position
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+  in().seekg(object.stream_position.value());
+  // A missing or unresolvable `/Length` is not fatal: the no-argument overload
+  // recovers the extent by scanning to the `endstream`/`endobj` terminator.
+  std::string raw = length.is_integer() && length.as_integer() >= 0
+                        ? m_parser.read_stream(
+                              static_cast<std::uint32_t>(length.as_integer()))
+                        : m_parser.read_stream();
+
+  // Decrypt before filter decoding (7.6.2). Cross-reference streams are read
+  // during the trailer-chain walk, before the decryptor exists, so they are
+  // never decrypted (7.5.8.2); object streams are decrypted here as a whole,
+  // leaving their members' plaintext.
+  if (is_encrypted() && !is_authenticated()) {
+    throw UnauthenticatedReadError();
+  }
+  if (m_decryptor.has_value()) {
+    raw = m_decryptor->decrypt_stream(object.reference, std::move(raw));
+  }
+  return raw;
+}
+
+std::string
+DocumentParser::read_decoded_stream(const ObjectReference &reference) {
+  return read_decoded_stream(read_object(reference));
+}
+
+std::string DocumentParser::read_decoded_stream(const IndirectObject &object) {
+  std::string raw = read_object_stream(object);
+
+  const Dictionary &dictionary = object.object.as_dictionary();
+  Object filter;
+  Object decode_parms;
+  if (dictionary.has_key("Filter")) {
+    filter = deep_resolve_object_copy(dictionary["Filter"]);
+  }
+  if (dictionary.has_key("DecodeParms")) {
+    decode_parms = deep_resolve_object_copy(dictionary["DecodeParms"]);
+  }
+
+  DecodeResult result = decode(filter, decode_parms, std::move(raw));
+  if (result.stopped_at_filter.has_value()) {
+    throw std::runtime_error("unexpected image filter: " +
+                             *result.stopped_at_filter);
+  }
+  return std::move(result.data);
+}
+
+void DocumentParser::resolve_object(Object &object) {
+  if (object.is_reference()) {
+    object = read_object(object.as_reference()).object;
+  }
+}
+
+void DocumentParser::deep_resolve_object(Object &object) {
+  if (object.is_reference()) {
+    object = read_object(object.as_reference()).object;
+  } else if (object.is_array()) {
+    for (Object &e : object.as_array()) {
+      deep_resolve_object(e);
+    }
+  } else if (object.is_dictionary()) {
+    for (Object &v : object.as_dictionary() | std::views::values) {
+      deep_resolve_object(v);
+    }
+  }
+}
+
+Object DocumentParser::resolve_object_copy(Object object) {
+  resolve_object(object);
+  return object;
+}
+
+Object DocumentParser::deep_resolve_object_copy(Object object) {
+  deep_resolve_object(object);
+  return object;
+}
+
+std::pair<Xref, Dictionary>
+DocumentParser::read_xref_section(const std::uint32_t position) {
+  in().clear();
+  in().seekg(position);
+  parser().parser().skip_whitespace();
+
+  if (!parser().parser().peek_number()) {
+    // classic cross-reference table
+    Xref xref = parser().read_xref();
+    parser().parser().skip_whitespace();
+    Trailer trailer = parser().read_trailer();
+    return {std::move(xref), std::move(trailer.dictionary)};
+  }
+
+  // cross-reference stream (ISO 32000-1 7.5.8); its dictionary doubles as
+  // the trailer dictionary
+  const IndirectObject object = parser().read_indirect_object();
+  const Dictionary &dictionary = object.object.as_dictionary();
+
+  if (!object.has_stream) {
+    throw std::runtime_error("cross-reference stream has no stream data");
+  }
+  if (!dictionary.get("Type").is_name() ||
+      dictionary["Type"].as_name() != "XRef") {
+    ODR_WARNING(m_logger, "pdf: cross-reference stream at "
+                              << position << " is not marked /Type /XRef");
+  }
+
+  // `/Filter`, `/DecodeParms` and `/Length` are required to be direct in
+  // cross-reference streams (7.5.8.2), so no reference resolution here.
+  std::string data = read_object_stream(object);
+  const DecodeResult decoded = decode(
+      dictionary.get("Filter"), dictionary.get("DecodeParms"), std::move(data));
+  if (decoded.stopped_at_filter.has_value()) {
+    throw std::runtime_error("unexpected image filter in cross-reference "
+                             "stream: " +
+                             *decoded.stopped_at_filter);
+  }
+
+  const Array &widths = dictionary["W"].as_array();
+  if (widths.size() != 3) {
+    throw std::runtime_error(
+        "expected three field widths in cross-reference stream /W");
+  }
+  const std::array<std::uint32_t, 3> field_widths = {
+      static_cast<std::uint32_t>(widths[0].as_integer()),
+      static_cast<std::uint32_t>(widths[1].as_integer()),
+      static_cast<std::uint32_t>(widths[2].as_integer())};
+
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> subsections;
+  if (dictionary.has_key("Index")) {
+    const Array &index = dictionary["Index"].as_array();
+    for (std::size_t i = 0; i + 1 < index.size(); i += 2) {
+      subsections.emplace_back(index[i].as_integer(),
+                               index[i + 1].as_integer());
+    }
+  } else {
+    subsections.emplace_back(0, dictionary["Size"].as_integer());
+  }
+
+  util::stream::ViewStream in(decoded.data);
+  Xref xref = FileParser(in).read_xref_stream_table(field_widths, subsections);
+  return {std::move(xref), dictionary};
+}
+
+std::pair<Xref, Dictionary> DocumentParser::read_trailer_chain() {
+  parser().seek_start_xref();
+  const StartXref start_xref = parser().read_start_xref();
+
+  Xref result_xref;
+  std::optional<Dictionary> result_trailer;
+  std::optional<std::uint32_t> position = start_xref.start;
+  std::set<std::uint32_t> visited; // guards against `Prev` cycles
+
+  while (position.has_value() && visited.insert(*position).second) {
+    auto [xref, trailer_dict] = read_xref_section(*position);
+
+    // hybrid-reference file (7.5.8.4): the `XRefStm` entries fill in what
+    // the classic table leaves absent or marks free, before older sections
+    // are appended
+    if (trailer_dict.has_key("XRefStm")) {
+      auto [stream_xref, stream_dict] =
+          read_xref_section(trailer_dict["XRefStm"].as_integer());
+      xref.merge_hybrid(stream_xref);
+    }
+
+    result_xref.append(xref);
+
+    if (trailer_dict.has_key("Prev")) {
+      position = trailer_dict["Prev"].as_integer();
+    } else {
+      position.reset();
+    }
+
+    if (!result_trailer.has_value()) {
+      result_trailer = std::move(trailer_dict);
+    }
+  }
+
+  // a valid xref chain always sets the trailer
+  // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+  return {std::move(result_xref), std::move(result_trailer).value()};
+}
+
+void DocumentParser::recover_xref() {
+  // Offsets from the failed attempt may be wrong, so anything cached from it is
+  // suspect.
+  m_objects.clear();
+  m_object_streams.clear();
+  m_recovered = true;
+
+  std::tie(m_xref, m_trailer) = parser().recover_xref();
+
+  index_object_streams();
+
+  if (!m_trailer.has_key("Root")) {
+    recover_root();
+  }
+}
+
+void DocumentParser::index_object_streams() {
+  // Snapshot the directly recovered objects: reading object streams adds
+  // compressed entries, which would invalidate an in-flight iterator.
+  std::vector<ObjectReference> candidates;
+  for (const auto &[reference, entry] : m_xref.table) {
+    if (entry.is_used()) {
+      candidates.push_back(reference);
+    }
+  }
+
+  for (const ObjectReference &reference : candidates) {
+    try {
+      const IndirectObject &object = read_object(reference);
+      if (!object.has_stream || !object.object.is_dictionary()) {
+        continue;
+      }
+      const Dictionary &dictionary = object.object.as_dictionary();
+      if (!dictionary.get("Type").is_name() ||
+          dictionary["Type"].as_name() != "ObjStm") {
+        continue;
+      }
+      const ObjectStream &members = load_object_stream(reference);
+      for (std::size_t i = 0; i < members.size(); ++i) {
+        // a directly recovered object wins over its compressed copy
+        m_xref.table.try_emplace(ObjectReference(members[i].id, 0),
+                                 Xref::Entry(Xref::CompressedEntry{
+                                     static_cast<std::uint32_t>(reference.id),
+                                     static_cast<std::uint32_t>(i)}));
+      }
+    } catch (const std::exception &) { // NOLINT(bugprone-empty-catch)
+      // an unreadable (or, when encrypted, undecryptable) object stream is
+      // simply not indexed
+    }
+  }
+}
+
+void DocumentParser::recover_root() {
+  for (const auto &[reference, entry] : m_xref.table) {
+    if (entry.is_free()) {
+      continue;
+    }
+    try {
+      const IndirectObject &object = read_object(reference);
+      if (!object.object.is_dictionary()) {
+        continue;
+      }
+      const Dictionary &dictionary = object.object.as_dictionary();
+      if (dictionary.get("Type").is_name() &&
+          dictionary["Type"].as_name() == "Catalog") {
+        ODR_WARNING(m_logger, "pdf: recovered document catalog " << reference);
+        m_trailer["Root"] = Object(reference);
+        return;
+      }
+    } catch (const std::exception &) { // NOLINT(bugprone-empty-catch)
+      // skip objects that fail to read during the catalog search
+    }
+  }
+  ODR_WARNING(m_logger, "pdf: recovery found no document catalog");
+}
+
+std::unique_ptr<Document> DocumentParser::parse_document() {
+  try {
+    return parse_document_impl(*this, m_trailer);
+  } catch (const std::exception &e) {
+    // The cross-reference table parsed cleanly but does not describe a usable
+    // document (no `/Root`, offsets pointing at the wrong objects, …). Scan the
+    // file once and retry; if recovery already ran, give up.
+    if (m_recovered) {
+      throw;
+    }
+    ODR_WARNING(m_logger, "pdf: building the document failed ("
+                              << e.what() << "), scanning the file to recover");
+    recover_xref();
+    return parse_document_impl(*this, m_trailer);
+  }
+}
+
+} // namespace odr::internal::pdf

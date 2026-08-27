@@ -1,0 +1,373 @@
+# Changelog
+
+What changed in the engine, for whoever builds against it — the apps, the
+bindings, and the packages on conan, maven, PyPI, npm and SwiftPM. Each
+[release](https://github.com/opendocument-app/OpenDocument.core/releases) puts
+its section on top of the generated per-pull-request list. Back to v5.3.0;
+before that the releases are all there is.
+
+An entry goes under `Unreleased` in the pull request that makes the change, and
+only for what a consumer notices: API, formats, rendering, behaviour, packaging.
+Refactoring, tests and CI are in the generated list already. A breaking change
+says **Breaking** first.
+
+The release run heads these entries with the version and opens a fresh
+`## Unreleased`. A release with nothing under it is refused.
+
+## Unreleased
+
+- **Breaking** Bytes that do not read as text no longer come back as
+  `text_file` and render as nonsense - `decode` throws `UnknownFileType` and
+  `list_file_types` comes back empty. A file is text when it is empty, or its
+  encoding can be named and it carries no NUL outside utf-16 and utf-32.
+- `open(file, as)` no longer returns a container holding another document type
+  as the type that was asked for. An encrypted ooxml still opens as whichever
+  was asked - it names no inner type until it is decrypted.
+- `.fodt`, `.fodp`, `.fods` and `.fodg` open, render, edit and save like their
+  packaged counterparts instead of decoding as an xml source view. An
+  `office:binary-data` image now decodes in a package too.
+- `Document::as_filesystem` answers with an empty filesystem for a document
+  that is one file rather than a package.
+- A `.pages` file opens as a text document and renders its body text and the
+  tables it anchors, instead of the zip it is made of; styles and images are not
+  read yet.
+- A `.key` file opens as a presentation and renders the text of each slide in
+  boxes where the file positions them, instead of the zip it is made of; slide
+  masters, styles, images, tables and presenter notes are not read yet.
+- A `.numbers` file opens as a spreadsheet instead of the zip it is made of,
+  with one sheet per Numbers table named `<sheet> – <table>`. Cells show the
+  values the app last computed; number formats, merged ranges, charts and
+  formulas are not read yet.
+- An rtf opens and renders as a text document instead of throwing
+  `UnknownFileType`. Its text, encoding, paragraphs and tabs are read;
+  formatting, tables and pictures are not yet.
+- A markdown file opens and renders as prose: CommonMark plus GFM, parsed with
+  md4c (a new dependency); raw html, images and rules are not modelled yet.
+  Like a csv it stays a text file that also loads as a document, through
+  `as_markdown_file()`.
+- Markdown has no signature, so it decodes only when `FileType::markdown` is
+  asked for — a `.md` still comes back as a text file.
+- `psd`, `jp2`, `wmf` and `emf` no longer declare `translate_html` — no browser
+  paints them, and `html::translate` throws `UnsupportedFileType` instead of
+  writing a blank page. They are still detected and still open.
+- `odr.setZoom(value, focus)` holds the point the pinch is centred on. Webkit
+  does not carry an applied `body{zoom}` in `getBoundingClientRect`, so the
+  focus moved with the zoom.
+- New `odr.getViewportRect(element)`: the element's box in the coordinates
+  `elementFromPoint` takes, for a host hit-testing while a zoom is applied.
+- A view whose zoom does not follow the viewport — `viewport_width`,
+  `initial_zoom`, a sheet — keeps the reader's place across a width change.
+- New `HtmlViewportMode::fit_width_by_view`: the view measures the fit and keeps
+  it current, so a rotation refits instead of holding what it opened at. For a
+  host whose web view does not fit a top-level document itself.
+- A `.pptx` whose package relates a part that is not xml — a Google Slides
+  export relates a protobuf — opens instead of throwing `NoXmlFile`. Only the
+  slides `p:sldIdLst` names are read.
+- A `.pptx` line break (`a:br`) renders as one instead of joining the runs
+  around it, and a run's font, a paragraph's alignment and its left and right
+  margins arrive: they were read from the wordprocessingml attributes, which a
+  pptx never carries.
+- New `PageLayout::background_color`, the ground a page is painted on. A `.pptx`
+  slide takes it from the slide, its layout or its master; nothing else sets it
+  yet.
+- A `.pptx` renders in colour: text, highlights and shape fills, including the
+  ones its theme names. Line height, space before and after, sub/superscript and
+  vertical text alignment arrive with them. Tinted and shaded theme colours
+  still come out at full strength, and shapes a master or layout draws are still
+  missing.
+- An odf shape or frame that is not filled no longer paints the colour of one
+  that was.
+
+## v6.10.1 - 2026-08-21
+
+- A linked image in a docx or xlsx (`embed_images = false`) is named relative
+  to the document, like odf, so a host serving the html under a mount point
+  resolves it.
+
+## v6.10.0 - 2026-08-20
+
+- Html views take a zoom from their host: `odr.getZoom()`, `setZoom(value,
+  focus)`, `adjustZoom()`, `resetZoom()`, `isZoomFitted()`, `onZoomChange`.
+  `HtmlConfig::initial_zoom` sets what they open at, script or no script.
+- A pdf that nests parentheses inside a string opens, and keeps its document
+  metadata — `cairo` and `pdfTeX` write their `/Producer` that way.
+- A jni build without a JDK fails instead of shipping a package missing
+  `odr-core-java.jar`. `ODR_JNI_JAR=OFF` is how the AAR build asks for the
+  native half alone.
+- A `FileWalker` over a document or an archive can be steered: `flat_next()`,
+  `pop()` and `depth()` do what they say instead of nothing.
+- A directory a document or an archive only implies is one: `exists()` and
+  `is_directory()` answer for `/` and for a path that files sit under.
+- `Odr.load()` works under a Content-Security-Policy without `'unsafe-eval'`:
+  the wasm module is linked with `-sDYNAMIC_EXECUTION=0`, so embind builds its
+  invokers without `new Function`. `script-src 'self' 'wasm-unsafe-eval'` is
+  now enough.
+- `wasm/README.md` says what Content-Security-Policy the rendered output needs,
+  and what each directive is for. The failures are quiet: a pdf whose `data:`
+  fonts are blocked renders as tofu rather than falling back.
+- An odf table keeps the rows and columns a grouping element holds, such as the
+  `<table:table-header-rows>` LibreOffice writes for a repeating header row.
+  They were dropped from the output entirely, in text documents and
+  spreadsheets alike.
+- Text copied out of a pdf laid out glyph by glyph reads as words, not as
+  `L o r e m`. A word break also survives a run with nothing extractable in it.
+- An encrypted `.doc`, `.ppt` or `.xls` reports itself encrypted and raises
+  `FileEncrypted` instead of a parse error, so a reader can prompt for the
+  password. Decrypting them is still out of reach.
+- Marking text in a rendered pdf highlights the words rather than a trail of
+  narrow boxes beside them.
+- A pdf that writes `Tm(text)Tj`, with nothing between the operator and the
+  string, renders that text instead of dropping it.
+- An embedded font that will not re-encode says so in the log rather than being
+  swapped for a substitute in silence.
+- Paged output rendered **into a frame** fits the viewport itself. A viewport
+  meta tag is honoured for the top-level document only, so an embedder got no
+  fit at all. Only ever down, and a top-level document is left to the meta tag.
+- **New** `HtmlConfig::viewport_width`: the width the output will be shown at,
+  in css pixels. The fit is then a factor in the emitted css — no script, framed
+  or not. Bound in the python, wasm, jni and apple bindings as `viewportWidth`.
+- An image view fits the viewport too: `img{max-width:100%}`, so a scan wider
+  than the frame stops overflowing. `actual_size` still shows it 1:1.
+- Output that fits itself keeps the reader's place when the viewport changes.
+  The browser's own guess is wrong here because the scale changes with the
+  width, and a long document came back a page or more from where it was.
+
+## v6.9.0 - 2026-08-18
+
+- A filled pdf form shows what was filled in, and a marked-up one its markup:
+  an annotation's appearance stream is painted onto the page. Hidden, no-view
+  and popup annotations stay unpainted.
+- A scanned pdf page is no longer blank: `JBIG2Decode` images decode in house.
+  MMR/Huffman, refinement and halftone regions still skip the image.
+- Justified pdf text is spaced as the file asks: word spacing (`Tw`) applies to
+  runs painted with an embedded font, which had rendered short.
+- A pdf page is turned as its `/Rotate` says.
+- A pdf whose subset font names its glyphs `gidNNNNN` reads correctly, and a
+  named glyph variant such as `hyphen.case` is the one painted: a simple font's
+  `/Encoding` names select through the font program's charset.
+- A pdf whose Flate streams omit the ADLER32 trailer opens.
+- A `.docx` is spaced the way word spaces it: paragraph spacing before and after
+  and line height (`w:spacing`), the `w:contextualSpacing` that keeps a list
+  tight, and table row heights (`w:trHeight`, as a minimum height).
+- A `.docx` table follows its table style: the paragraph and text properties
+  `w:tblStyle` names reach everything in the table.
+- **Deprecated** `HtmlConfig::embed_outline`, `no_drm`,
+  `background_image_format` and `background_image_dpi`. Nothing has read them
+  for a while; they still store and return what is set.
+
+## v6.8.0 - 2026-08-18
+
+- A file can be read in the dark: `HtmlConfig::color_scheme` is `light`, `dark`
+  or `system`, following the reader's `prefers-color-scheme`. Every view honors
+  it but the pdf one, and the colors the file authored give way to it. Bound in
+  the python, wasm, jni and apple bindings as `HtmlColorScheme`.
+- `FileTypeCapabilities::color_scheme` says whether a type's view honors it —
+  every type that renders but pdf, audio and video. Bound in the bindings too.
+- A text document reflowed to the viewport is inset 3mm from the screen edge
+  rather than starting at the first pixel of it.
+- Prose is no longer read as a csv. A separator that every field follows with a
+  space, in fields long enough to be sentences, is punctuation; `a, b, c` with
+  short values is still a csv. One record is a line, not a table.
+- A large text file appears at once: sizing the line numbers laid the page out
+  once per line. A megabyte took 38s and now takes under a second.
+
+## v6.7.1 - 2026-08-16
+
+- A pdf whose fonts are not embedded sits where the file puts it: a recovered
+  word break was both written into the run and spanned by its offset, so every
+  word drifted another space right and a search hit landed on its neighbour.
+- A pdf's bold and italic text is bold and italic — a non-embedded font is
+  asked for by the name of that cut, not faked at the regular cut's widths.
+- A pdf line that mixes fonts or sizes puts each run at its own baseline
+  instead of against the metrics of whichever run opened the line. Subscripts
+  and superscripts sit where the file puts them, and the text after a bullet
+  no longer parts company with the highlight that selects it.
+- A search hit or a selection running across words in a pdf paints the word
+  gaps between them rather than leaving a sliver of white in each. A gap wider
+  than the text is left alone: it is a column of white, not a space.
+
+## v6.7.0 - 2026-08-16
+
+- `odr.search()`, `searchNext()`, `searchPrevious()` and `resetSearch()` now
+  come with every view that renders text — a pdf, a text file, an xml view, an
+  archive listing — as the shipped `search.css` and `search.js`, which a host
+  that links rather than embeds has to serve.
+- A search hit in a pdf tints its glyphs instead of covering them; a pdf's
+  glyph layer and the text view's line numbers are not searched.
+- A keyword is found across the spans it happens to be written in — a pdf puts
+  a word in each — and a space matches whichever kind the page carries. It
+  still does not run across a line, a cell or a paragraph.
+- A tap on a paged document reaches its text: a negative `z-index` painted the
+  page behind its container, which took every tap. No caret, and no keyboard on
+  ios.
+
+## v6.6.0 - 2026-08-14
+
+- A paragraph states its own font, so a run that names none of its own is read
+  at that font instead of at nothing. Slides whose text was there but invisible
+  now show it.
+- An empty paragraph keeps the height its font implies, whether or not the file
+  names a size for it, and copying across one yields a blank line.
+- A sheet's cells read in the font the file names, falling back to the sheet's
+  own only where it names none.
+- An image stays inside its frame on a page read without the shipped stylesheet,
+  rather than covering the whole page.
+- A frame that names a side instead of an offset sits on that side, so a centred
+  image in an odt is centred. The side it names is `GraphicStyle`'s new
+  `horizontal_position`, carried by the python, java and objc bindings.
+- A pdf that comments its content stream renders: `%` to the end of the line is
+  white space wherever it stands, not the start of a token.
+- Text that decodes to half a surrogate pair costs that character a replacement
+  mark instead of the whole document.
+- A pdf's text sits where the file puts it: a line was placed against the
+  browser's default font rather than its own, which dropped small text by
+  several points.
+- A pdf's cmyk colours are converted as Adobe converts them, so a process cyan
+  reads as one instead of as pure `#00ffff`.
+- A pdf page is the size of its crop box and shows what is on it and no more,
+  as a viewer shows it.
+- A pdf's JPEG 2000 images render. New dependency: `openjpeg`.
+- A frame anchored to the page sits where the page says, whatever the text
+  around it wraps like - a letter's address and date boxes land in their fields
+  instead of in the running text.
+- A text document is laid out on the master page it names, so a letter template
+  keeps the margins that leave room for its letterhead.
+- A docx or odt that chains its styles deeply opens instead of taking the
+  process down with it: the `w:basedOn` / `style:parent-style-name` chain is
+  walked onto a stack rather than recursed, so its length costs no stack.
+- A document's xml parts are read once instead of buffered twice on the way into
+  the parser, which lowers the memory opening a large one takes.
+
+## v6.5.0 - 2026-08-10
+
+- An xml file opens as xml and reads as a foldable, highlighted source view
+  rather than as one very long line, in the encoding its declaration names.
+- An svg is recognised by reading it rather than by what it is called, so bytes
+  that are not one no longer open as an image that cannot be shown.
+- A text file reads in a quieter gutter: the line numbers line up with their
+  lines, stay out of a copy of the page, and the hovered line is marked.
+- Every page states its own body margin and background instead of inheriting the
+  browser's, so no view opens inset by an eight-pixel border.
+
+## v6.4.0 - 2026-08-09
+
+- csv opens as a spreadsheet, its dialect probed unless the caller gives one,
+  and a value that only looks numeric left as text.
+- Text encodings are named and decoded, so a document that is not UTF-8 comes
+  out as text rather than mojibake.
+- An archive's entries are served as files instead of one page of base64.
+- A docx renders on the page it was written for, and a numbered list carries its
+  markers as text a copy keeps.
+- Sheets render in a quieter grid, under a ruler that stays put while scrolling.
+
+## v6.3.0 - 2026-08-08
+
+- The engine runs in the browser. A WebAssembly build published as
+  `@opendocument/odr-core` renders documents with no server.
+- A file can be opened from memory — `File::from_memory` — and every entry point
+  that took a path now also takes a `File`.
+- `translate` no longer needs a cache path. The overloads taking one remain and
+  ignore it; nothing on the render path writes to disk.
+- svg, ico, jxl, jp2, psd, wmf and emf are detected and translated as images.
+- Embedded PDF fonts no longer render as tofu or as the wrong glyphs.
+- Two translates can run at once. The unit registry and the logger clock were
+  not thread-safe, and the HTTP server serves from a thread pool.
+- argon2id is implemented in-tree, which drops the `conan-odr-index` remote:
+  every dependency now comes from ConanCenter.
+
+## v6.2.0 - 2026-08-02
+
+- Objective-C bindings and a Swift package, with the `OdrCoreObjC.xcframework`
+  attached to each release.
+- The renderer's css and js are written into the html, so a consumer no longer
+  ships `odr.js` or points the library at a data directory.
+- Audio and video play in the browser, and the media formats the engine could
+  only name are now opened.
+- `mimetype` is answered without libmagic, and the libmagic option is
+  deprecated.
+- The html viewport config is bound for Java and Python.
+- A release reports where it landed, so one that reached only some of the
+  package registries is visible instead of silent.
+
+## v6.1.0 - 2026-07-30
+
+- The supported-format tables are public, with a per-file-type capability query,
+  so a caller can ask what the engine does with a type before holding a file.
+- The Java library and a new Android AAR are published to Maven Central, the
+  AAR tested on a device.
+- `HttpServer::stop()` and destruction wait for `listen()` to return.
+- A JNI wrapper stays reachable while its handle is in a native call.
+
+## v6.0.1 - 2026-07-27
+
+- The logger thread attaches to the JVM on Android.
+
+## v6.0.0 - 2026-07-27
+
+**Breaking.** A cleanup of the public API, source-incompatible throughout.
+
+- The deprecated API and the pdf2htmlEX / wvWare backends are gone, and with
+  them `DecoderEngine` and the whole decoder-selection dimension — with the
+  external backends dropped there was one engine left to select.
+- `FileMeta` absorbs `DocumentMeta`, `Logger` is a value type with a public
+  `ILogger` sink, and `HttpServer::listen` splits into `bind` and `listen`.
+- Shape geometry is typed: `Frame`, `Rect`, `Line`, `Circle` and `CustomShape`
+  return `Measure`, not `std::string`. `Measure::to_string` keeps 7 significant
+  digits instead of 4, so drawing coordinates stop being rounded away.
+- Every exception derives from `odr::Exception`; `Color` uses `from_rgb` /
+  `from_argb`; `const char *` is gone from the public headers in favour of
+  `std::string_view`.
+- Two long-standing defects: `ElementIterator::operator++(int)` could not
+  advance, and elements compared equal across unrelated documents.
+- The python wheel ships the libmagic database inside it.
+
+## v5.7.1 - 2026-07-26
+
+- The Java API loads on Android API 26 again.
+- Conan consumers can turn the cli off.
+
+## v5.7.0 - 2026-07-26
+
+- Python bindings (`pyodr`) live here rather than in `OpenDocument.py`.
+- JNI bindings with an `app.opendocument.core` Java API, published to GitHub
+  Packages.
+
+## v5.6.0 - 2026-07-25
+
+- Initial zoom is configurable through `HtmlViewportMode`, and fixed-size
+  content — PDF and images — opens fit-to-width on mobile.
+
+## v5.5.0 - 2026-07-25
+
+- Legacy Microsoft formats gain formatting: character formatting in doc and ppt,
+  cell fonts and fills in xls, and pictures, slide size and slide names in ppt.
+- OOXML gains pptx slide size and tables, xlsx merged cells and value types, and
+  docx table merges; ODF gains sub/superscript, percent line-height and
+  first-line indent.
+- PDF exposes per-page html views, and a page range limits any document.
+
+## v5.4.1 - 2026-07-11
+
+- **Relicensed from GPL-3.0 to MPL-2.0.**
+- The HTTP server is optional (`ODR_WITH_HTTP_SERVER`), and asset bundling
+  defaults to off.
+
+## v5.4.0 - 2026-07-05
+
+- **PDF is rendered by this engine.** Text is placed by its baseline, embedded
+  TrueType, CFF, Type1 and Type3 fonts are used and missing ones substituted
+  against standard-14 metrics, and images, paths, clipping, shadings, tiling
+  patterns, transparency and blend modes are drawn. Links become `<a>` overlays.
+- Encrypted PDFs open with the standard security handler, damaged
+  cross-reference tables are recovered, and xref streams, object streams and
+  hybrid files are read.
+- Text extraction handles ToUnicode CMaps, composite fonts and the legacy CJK
+  CMaps, so older documents no longer come out garbled.
+- Initial ppt and xls support, read in-tree.
+
+## v5.3.0 - 2026-06-06
+
+Mostly build and CI.
+
+- Plain-text output honours `HtmlConfig::editable`.
+- CMake options are prefixed `ODR_`.
